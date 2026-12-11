@@ -371,7 +371,7 @@ companies.
 | `return_exporter` | a return type | `(tax_return)`, returning `(bytes, media_type)` |
 | `invoice_serializer` | an invoice profile | `(legal_facts)`, returning the invoice file as `bytes` |
 | `authority_transport` | `invoice`, `void`, `delivery` or `return` | a class with the static methods `send`, `query` and `cancel`, each taking `(operation, credential_handle)` |
-| `fiscal_fixtures` | the country | `()`, returning a list of dicts with `name`, `record` and `expected_digest` (64 hex characters) |
+| `fiscal_fixtures` | the country | `()`, returning a list of dicts with `name`, `record` (a dict holding a `document` as it is written) and `expected_digest` (64 hex characters) |
 | `record_chain` | the country | a class with the static methods `hash_input(record)` and `sign(record_hash, credential_handle)`, each returning `bytes` |
 | `submission_kinds` | the country | `()`, returning a list of dicts with `key` and `label` |
 
@@ -382,9 +382,19 @@ later `query` of it, answer `cancelled` or `rejected`. An `accepted` answer
 carries at least one authority id. `operation["document"]` is the submission as
 it stood when the operation opened, and it is the same on every call, so a
 handler from a newer version of your module must still read what an older one
-sent. A module that declares no transport for an operation leaves it to be
+sent. `operation["module_version"]` is the version of your module that opened
+the operation. A module that declares no transport for an operation leaves it to be
 settled in Celerp alone. One that declares a transport Celerp cannot load stops
 the document from being issued, with a message naming the module.
+
+A fiscal fixture is a test document with the figures the tax authority's test
+environment expects for it. Its `record` holds the `document` (line items,
+currency and the other fields an invoice carries), and its `expected_digest` is
+the SHA-256 of the JSON, keys sorted, of the record with a `money` dict of the
+`subtotal`, `discount_amount`, `tax`, `withheld` and `total` expected. Celerp works out
+the same figures for the document with the release being checked and compares
+the two digests, so a Celerp update that would change a document's tax or total
+is held until you have looked at it.
 
 A handler that raises, or answers in another shape, counts as not checked.
 Celerp logs the module, kind and key, never the arguments.
