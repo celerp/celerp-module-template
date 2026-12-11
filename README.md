@@ -30,6 +30,7 @@ one. See the full guide at <https://www.celerp.com/docs/modules.html>.
 ```
 AGENTS.md                       read this first: the eight rules and what proves each
 CLAUDE.md                       points Claude Code at AGENTS.md
+examples/acme-tax-id/           a second, tiny module: one tax_compliance entry (read it, don't ship it)
 acme-maintenance/               the module (copy and rename this whole folder)
   __init__.py                   PLUGIN_MANIFEST - the module's identity and slots
   acme_maintenance/             the inner Python package (underscore, not hyphen)
@@ -257,14 +258,17 @@ A module may fill these slots: `nav`, `search_provider`, `bulk_action`,
 `item_action`, `pricing_action`, `doc_detail_actions`, `doc_detail_badges`,
 `category_schema`, `send_to_targets`, `catalog_channel`, `projection_handler`,
 `on_company_created`, `on_modules_ready`, `doc_finalize_hook`, `on_doc_payment`,
-`item_lineage_guard`, `fixed_asset_rules`, `label_source`, `import_target`. From
+`item_lineage_guard`, `fixed_asset_rules`, `label_source`, `import_target`,
+`tax_compliance`, `statutory_outcome`. From
 Celerp 2.5.4 the loader refuses a module that fills any other slot name, and
 `inventory_in_production` is filled by Celerp's own modules only. The slots for
 fixed assets (`fixed_asset_rules`, `label_source`, `import_target`), the nav
 `probe_href` key and the `view_fixed_assets`, `manage_fixed_assets` and
 `check_fixed_assets` permissions need a Celerp release newer than 2.5.6, which also
 keeps `demo_records`, `background_loop`, `doc_asset_lines` and `turn_off_preflight`
-for its own modules. It also refuses a module whose slot entries break any of these:
+for its own modules. `tax_compliance` and `statutory_outcome` arrive with the
+Celerp release that adds tax compliance modules; a release before it refuses a
+module that fills either. Celerp also refuses a module whose slot entries break any of these:
 
 - Each entry is a dict, and carries what the code reading its slot takes from
   it, in the type it reads it as: `nav` `order` is a number and `key`, `label`
@@ -289,7 +293,7 @@ for its own modules. It also refuses a module whose slot entries break any of th
   and `doc_detail_badges`) gives one `module:function` that resolves to a
   callable in your module's own files. It is an `async def` exactly where Celerp
   awaits it (`search_provider`, `on_company_created`, `on_modules_ready`,
-  `doc_finalize_hook`, `on_doc_payment`, `item_lineage_guard`) and a plain (not
+  `doc_finalize_hook`, `statutory_outcome`, `on_doc_payment`, `item_lineage_guard`) and a plain (not
   async) callable everywhere else.
 - Celerp calls the `item_lineage_guard` handler with keyword arguments only, so
   it takes exactly `session, entry, transition` and no other parameter, none
@@ -332,6 +336,78 @@ that connector), and `show_on` holds
 only the six traits, never both of one pair. From 2.5.4 the loader refuses a
 module that breaks any of these; 2.5.3 and earlier ignore the slot and show
 nothing. `python lint.py` reports each one, whichever release you target. The sample module does not use this slot.
+
+## Tax compliance modules
+
+A module can carry a country's tax rules: the format of its tax numbers, the
+legal fields its documents need, its tax returns, and how invoices reach its tax
+authority. It does so through the `tax_compliance` slot. Each entry names what it
+provides (`kind`), what it is for (`key`) and the code (`handler`):
+
+```python
+"slots": {
+    "tax_compliance": [
+        {"kind": "id_validator", "key": "zz-vat",
+         "handler": "acme_tax_id.compliance:check_number"},
+    ],
+},
+```
+
+`examples/acme-tax-id/` is a complete module with this one entry. It is an
+example to read and copy from, not part of the module you ship.
+
+`kind` and `key` are required text. `handler` names a plain (not async) function
+or class in your module's own files. Celerp calls it with copies of the records
+it works on and never with a database session, so a handler answers from its
+arguments alone. An entry applies to a company only while that company uses your
+module, and two modules may fill the same kind and key: each answers for its own
+companies.
+
+| `kind` | `key` | What the handler provides |
+| --- | --- | --- |
+| `id_validator` | an identity scheme of the country pack | `(scheme, number)`, returning `None` for a well-formed number or the message to show |
+| `legal_fields` | the country | `(entity, values)`, returning a dict of field name to message for each field that is wrong |
+| `return_mapping` | a return type | a class with the static methods `types()`, `periods(return_type, today)` and `boxes(return_type)`, each returning a list of dicts: `type` and `label`; `period`, `start` and `end`; `box`, `label` and a list of `tags` |
+| `return_exporter` | a return type | `(tax_return)`, returning `(bytes, media_type)` |
+| `invoice_serializer` | an invoice profile | `(legal_facts)`, returning the invoice file as `bytes` |
+| `authority_transport` | `invoice`, `void`, `delivery` or `return` | a class with the static methods `send`, `query` and `cancel`, each taking `(operation, credential_handle)` |
+| `fiscal_fixtures` | the country | `()`, returning a list of dicts with `name`, `record` (a dict holding a `document` as it is written) and `expected_digest` (64 hex characters) |
+| `record_chain` | the country | a class with the static methods `hash_input(record)` and `sign(record_hash, credential_handle)`, each returning `bytes` |
+| `submission_kinds` | the country | `()`, returning a list of dicts with `key` and `label` |
+
+An `authority_transport` call returns a dict with `state`, `authority_ids` (a
+dict of text to text, each value at most 100 characters) and `message` (text).
+`send` and `query` answer `accepted` or `rejected`; the `cancel` of a void, and a
+later `query` of it, answer `cancelled` or `rejected`. An `accepted` answer
+carries at least one authority id. `operation["document"]` is the submission as
+it stood when the operation opened, and it is the same on every call, so a
+handler from a newer version of your module must still read what an older one
+sent. `operation["module_version"]` is the version of your module that opened
+the operation. A module that declares no transport for an operation leaves it to be
+settled in Celerp alone. One that declares a transport Celerp cannot load stops
+the document from being issued, with a message naming the module.
+
+A fiscal fixture is a test document with the figures the tax authority's test
+environment expects for it. Its `record` holds the `document` (line items,
+currency and the other fields an invoice carries), and its `expected_digest` is
+the SHA-256 of the JSON, keys sorted, of the record with a `money` dict of the
+`subtotal`, `discount_amount`, `tax`, `withheld` and `total` expected. Celerp works out
+the same figures for the document with the release being checked and compares
+the two digests, so a Celerp update that would change a document's tax or total
+is held until you have looked at it.
+
+A handler that raises, or answers in another shape, counts as not checked.
+Celerp logs the module, kind and key, never the arguments.
+
+To act when the tax authority answers, fill `statutory_outcome` with
+`{"handler": "your_pkg.module:function"}` naming an
+`async def handler(*, session, operation_id, company_id, actor_id)`. Celerp calls
+it with those keyword arguments before the answer is saved, and an error in it
+undoes the answer.
+
+`python lint.py` checks the shape of both slots' entries. It does not check a
+`kind` against the list above or call your handlers, so test those against a
+running Celerp.
 
 ## What to reach for next
 

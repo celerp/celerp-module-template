@@ -125,6 +125,7 @@ def _base(slot: str) -> dict:
         "catalog_channel": {"label": "L", "id": "shop"},
         "search_provider": {"result_key": "items", "permission": "view_inventory"},
         "fixed_asset_rules": {"kind": "tax_regime", "key": "acme_regime"},
+        "tax_compliance": {"kind": "id_validator", "key": "acme-id"},
         "label_source": {"entity_type": "acme_thing", "label_key": "acme.thing", "keys": ["name"],
                          "preset": {}, "permission": "view_fixed_assets"},
         "import_target": {"kind": "acme_register", "href": "/acme/import"},

@@ -120,7 +120,7 @@ SLOT_NAMES = {
     "send_to_targets", "catalog_channel", "projection_handler", "pricing_action",
     "doc_finalize_hook", "on_doc_payment", "inventory_in_production", "item_lineage_guard",
     "demo_records", "background_loop", "doc_asset_lines", "fixed_asset_rules", "label_source",
-    "import_target", "turn_off_preflight",
+    "import_target", "turn_off_preflight", "tax_compliance", "statutory_outcome",
 }
 # Slots whose answer the books are judged by: Celerp takes them from its own modules
 # only and refuses a module of anyone else's that fills one.
@@ -218,6 +218,7 @@ CALLABLE_SLOTS = {
     "on_company_created": ("handler", True),
     "on_modules_ready": ("handler", True),
     "doc_finalize_hook": ("handler", True),
+    "statutory_outcome": ("handler", True),
     "on_doc_payment": ("handler", True),
     "projection_handler": ("handler", False),
     "inventory_in_production": ("handler", True),
@@ -226,6 +227,7 @@ CALLABLE_SLOTS = {
     "background_loop": ("handler", True),
     "doc_asset_lines": ("handler", True),
     "fixed_asset_rules": ("handler", False),
+    "tax_compliance": ("handler", False),
     "label_source": ("handler", True),
     "import_target": ("handler", True),
     "turn_off_preflight": ("handler", True),
@@ -276,6 +278,7 @@ SLOT_ENTRY_KEYS = {
     "on_company_created": {},
     "on_modules_ready": {},
     "doc_finalize_hook": {},
+    "statutory_outcome": {},
     "on_doc_payment": {},
     "inventory_in_production": {},
     "item_lineage_guard": {},
@@ -283,6 +286,7 @@ SLOT_ENTRY_KEYS = {
     "background_loop": {},
     "doc_asset_lines": {},
     "fixed_asset_rules": {"kind": (_TEXT, True), "key": (_TEXT, True)},
+    "tax_compliance": {"kind": (_TEXT, True), "key": (_TEXT, True)},
     "label_source": {"entity_type": (_TEXT, True), "label_key": (_TEXT, True), "keys": ((list,), True),
                      "preset": ((dict,), True)},
     "import_target": {"kind": (_TEXT, True)},
