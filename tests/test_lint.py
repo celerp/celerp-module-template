@@ -373,6 +373,55 @@ class TestUnknownSlots(unittest.TestCase):
         self.assertEqual([p for p in lint.lint(folder) if "unknown slot" in p], [])
 
 
+class TestTaxComplianceSlots(unittest.TestCase):
+    """The slots a country's tax compliance module fills: tax_compliance entries name
+    a kind, a key and a handler Celerp calls plainly; statutory_outcome names an
+    async callback."""
+
+    EXAMPLE = ROOT / "examples" / "acme-tax-id"
+
+    def _entry(self, entry: str, source: str = "def check(scheme, number):\n    return None\n") -> list[str]:
+        folder = _module("acme-thing", extra=f'"slots": {{"tax_compliance": [{entry}]}},')
+        (folder / "thing" / "compliance.py").write_text(source)
+        return lint.check(folder)[0]
+
+    def test_the_example_module_passes_clean(self):
+        self.assertEqual(lint.lint(self.EXAMPLE), [])
+
+    def test_the_example_answers_as_the_contract_says(self):
+        spec = importlib.util.spec_from_file_location(
+            "acme_tax_id_compliance", self.EXAMPLE / "acme_tax_id" / "compliance.py")
+        compliance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(compliance)
+        self.assertIsNone(compliance.check_number("zz-vat", "zz 123-456-789"))
+        self.assertIsInstance(compliance.check_number("zz-vat", "12345"), str)
+
+    def test_a_complete_entry_passes(self):
+        self.assertEqual(self._entry(
+            '{"kind": "id_validator", "key": "zz-vat", "handler": "thing.compliance:check"}'), [])
+
+    def test_an_entry_without_its_kind_or_key_is_flagged(self):
+        for missing, entry in (("kind", '{"key": "zz-vat", "handler": "thing.compliance:check"}'),
+                               ("key", '{"kind": "id_validator", "handler": "thing.compliance:check"}')):
+            problems = self._entry(entry)
+            self.assertTrue(any("tax_compliance" in p and missing in p for p in problems),
+                            f"{missing}: {problems}")
+
+    def test_an_async_handler_is_flagged(self):
+        problems = self._entry('{"kind": "id_validator", "key": "zz-vat", "handler": "thing.compliance:check"}',
+                               "async def check(scheme, number):\n    return None\n")
+        self.assertTrue(any("tax_compliance" in p and "async" in p for p in problems), problems)
+
+    def test_a_statutory_outcome_callback_is_async(self):
+        for source, clean in (("async def answered(**kw):\n    pass\n", True),
+                              ("def answered(**kw):\n    pass\n", False)):
+            folder = _module("acme-thing", extra='"slots": {"statutory_outcome": '
+                                                 '[{"handler": "thing.compliance:answered"}]},')
+            (folder / "thing" / "compliance.py").write_text(source)
+            problems = [p for p in lint.check(folder)[0] if "statutory_outcome" in p]
+            self.assertEqual(problems == [], clean, problems)
+
+
 class TestSearchProviderSlot(unittest.TestCase):
     """The search_provider slot descriptor: exactly one dict (never a list),
     three required keys, a fixed result_key vocabulary, and no invented keys. A
@@ -1537,6 +1586,8 @@ VALID_ENTRIES = {
         {"key": "size", "label": "Size", "type": "select", "options": ["5", "6"]}]}],
     "on_company_created": [{"handler": "thing.hooks:async_fn"}],
     "on_modules_ready": [{"handler": "thing.hooks:async_fn"}],
+    "statutory_outcome": [{"handler": "thing.hooks:async_fn"}],
+    "tax_compliance": [{"kind": "id_validator", "key": "zz-vat", "handler": "thing.hooks:sync_fn"}],
     "send_to_targets": [{"label": "Quote", "doc_type": "quotation"}],
     "catalog_channel": [{"id": "shop", "label": "Shop", "marker": "S", "can_create": True,
                          "write_permission": "edit_inventory", "requires_connector": "shop"}],
