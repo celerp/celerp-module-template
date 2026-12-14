@@ -130,7 +130,7 @@ FIRST_PARTY_SLOTS = {"inventory_in_production", "demo_records", "background_loop
 PUBLIC_SLOTS = SLOT_NAMES - FIRST_PARTY_SLOTS
 # The event-type prefixes Celerp projects itself. An event type has one handler: the
 # loader refuses a module whose projection_handler prefix overlaps one of these.
-KERNEL_PROJECTION_PREFIXES = {"sys.", "mp.", "shop.sync."}
+KERNEL_PROJECTION_PREFIXES = {"sys.", "tax_return.", "mp.", "shop.sync."}
 # How each table a module owns travels with a company backup.
 COMPANY_BACKUP_VALUES = {"include", "exclude"}
 # The keys a nav slot entry may carry (ui/components/shell.py builds the sidebar).
@@ -174,15 +174,16 @@ RESERVED_TABLES = frozenset({
     "accounts", "ai_batch_jobs", "ai_conversations", "ai_job_steps", "ai_messages",
     "ai_usage", "alembic_version", "bank_accounts", "bank_statement_lines", "companies",
     "company_peer_accounts", "company_peer_attention", "company_peer_deliveries",
-    "company_peer_grants", "company_peer_identities", "connector_configs",
-    "connector_sources", "doc_share_tokens", "import_batches", "instance_meta",
+    "company_peer_grants", "company_peer_identities", "compliance_credentials",
+    "compliance_records", "connector_configs", "connector_sources", "doc_share_tokens",
+    "import_batches", "instance_meta",
     "label_templates", "ledger", "locations", "marketplace_configs",
     "migration_attachment_fetches", "migration_batch_files", "migration_cleanup_tasks",
     "migration_entity_maps", "migration_runs", "migration_templates",
     "notification_reads", "notifications", "outbound_queue", "password_reset_notices",
     "password_resets", "payment_closures", "payment_recoveries", "projections",
     "reconciliation_rules", "reconciliation_sessions", "session_registry",
-    "supporter_badges", "sync_runs", "system_runtime_state", "unmatched_payments",
+    "statutory_operations", "supporter_badges", "sync_runs", "system_runtime_state", "unmatched_payments",
     "unmatched_refunds", "user_auth_state", "user_companies", "users", "work_centers",
 })
 # Celerp's permission registry (celerp/services/permissions.py). A slot entry's

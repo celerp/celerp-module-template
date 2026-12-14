@@ -327,7 +327,8 @@ class TestCoreParity(unittest.TestCase):
         base = _base("projection_handler")
         prefix_sets = (("acme.",), ("acme.", "acme."), ("acme.", "acme.order."),
                        ("acme.order.", "acme."), ("acme.order.", "acme.item."), ("sys.",),
-                       ("s",), ("mp.order.",), ("shop.",), ("shop.syncs.",), ("acme.", "mp."))
+                       ("s",), ("mp.order.",), ("shop.",), ("shop.syncs.",), ("acme.", "mp."),
+                       ("tax_return.",), ("tax_return.acme.",), ("tax_",))
         self.assertParity(
             Case({"projection_handler": [{**base, "prefix": p} for p in prefixes]},
                  {"{pkg}/__init__.py": "", "{pkg}/hooks.py": HOOKS})
@@ -745,7 +746,7 @@ class TestCoreParity(unittest.TestCase):
             "", "_", "__", "a_", "ab", "abc", "acme", "acme-", "acme_ ", " acme",
             None, 1, 1.5, True, ["acme_"], {"acme_": 1}, ("acme_",),
             "label_", "marketplace_", "bank_", "alembic_", "instance_", "user_", "ai_", "sync_",
-            "labels_", "bank_x_", "accounts_",
+            "labels_", "bank_x_", "accounts_", "statutory_", "compliance_", "compliance_x_",
         )
         disagree, refused, total = [], 0, 0
         modules = pathlib.Path(self.tmp.name) / "modules"
