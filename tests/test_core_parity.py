@@ -918,18 +918,20 @@ class TestCoreParity(unittest.TestCase):
 
 
 try:
-    from celerp.help import schema as help_schema
+    from celerp.help import bundle as help_bundle, schema as help_schema
 except ImportError:
-    help_schema = None
+    help_bundle = help_schema = None
 
 
 @unittest.skipUnless(help_schema, "needs a Celerp with module help (celerp.help.schema)")
 class TestHelpPageParity(unittest.TestCase):
     """lint.py's copy of the help page format against celerp/help/schema.py: the same
-    page gets the same reasons, word for word, and the limits match."""
+    page gets the same reasons, word for word, and the limits match (schema.py's own,
+    and the ones it shares with celerp/help/bundle.py)."""
 
     STEP = {"text": "Open {page}.", "labels": {"page": "thing.nav"}, "image": None,
-            "capture": {"route": "/thing", "selector": "main", "actions": []}}
+            "capture": {"route": "/thing", "selector": "main", "actions": [],
+                        "evidence": ["main h1"]}}
     PAGE = {"id": "acme-thing.start", "title": "Start", "summary": "Where to begin.",
             "keywords": [], "routes": ["/thing"], "permission": None, "order": 1,
             "steps": [STEP], "related": []}
@@ -942,12 +944,16 @@ class TestHelpPageParity(unittest.TestCase):
             for shape in SHAPES:
                 yield {**self.PAGE, key: shape}
         yield {**self.PAGE, "extra": 1}
+        for checked in ("0" * 64, "A" * 64, "0" * 63, 1, None):
+            yield {**self.PAGE, "checked": checked}
         for value in ("other.start", "acme-thing", "Acme-thing.start", "x" * 121,
                       ["thing"], ["/a", 1]):
             yield {**self.PAGE, "id": value}
             yield {**self.PAGE, "title": value}
             yield {**self.PAGE, "routes": value}
         yield {**self.PAGE, "steps": [self.STEP] * 21}
+        yield {**self.PAGE, "steps": []}
+        yield {**self.PAGE, "steps": ["x", self.STEP]}
         for step_key in self.STEP:
             yield {**self.PAGE, "steps": [{k: v for k, v in self.STEP.items() if k != step_key}]}
             for shape in SHAPES:
@@ -964,9 +970,16 @@ class TestHelpPageParity(unittest.TestCase):
             for shape in SHAPES:
                 yield {**self.PAGE, "steps": [{**self.STEP, "capture": {**capture, key: shape}}]}
         for action in ({"click": "a"}, {"fill": "a", "value": "b"}, {"fill": "a"},
+                       {"select": "a", "value": "b"}, {"select": "a"},
+                       {"upload": "a", "value": "b"}, {"upload": "a"},
                        {"click": "a", "value": "b"}, {"click": "a", "press": "b"},
                        {"wait": 1}, {"tap": "a"}, {}, "click"):
             yield {**self.PAGE, "steps": [{**self.STEP, "capture": {**capture, "actions": [action]}}]}
+        for evidence, labels in ((["{page}"], {"page": "thing.nav"}), (["a:text-is('{page}')"], {"page": "thing.nav"}),
+                                 (["{other}"], {"page": "thing.nav"}), (["{page}"], "x"),
+                                 ([" "], {"page": "thing.nav"}), ([], {"page": "thing.nav"})):
+            yield {**self.PAGE, "steps": [{**self.STEP, "labels": labels,
+                                           "capture": {**capture, "evidence": evidence}}]}
 
     def test_the_same_reasons(self):
         for n, page in enumerate(self._pages()):
@@ -976,14 +989,22 @@ class TestHelpPageParity(unittest.TestCase):
                 self.assertEqual(lint.help_page_errors(page, "acme-thing"), expected)
 
     def test_the_same_limits(self):
-        for name in ("PAGE_KEYS", "STEP_KEYS", "CAPTURE_KEYS", "ACTION_VERBS", "MAX_TITLE",
-                     "MAX_STEP_TEXT", "MAX_STEPS", "MAX_FILE_BYTES"):
+        for name, core in (("PAGE_KEYS", help_schema.PAGE_KEYS),
+                           ("OPTIONAL_PAGE_KEYS", help_schema.OPTIONAL_PAGE_KEYS),
+                           ("STEP_KEYS", help_schema.STEP_KEYS),
+                           ("CAPTURE_KEYS", help_schema.CAPTURE_KEYS),
+                           ("ACTION_VERBS", help_schema.ACTION_VERBS),
+                           ("VALUED_VERBS", help_schema._VALUED_VERBS),
+                           ("MAX_TITLE", help_bundle.MAX_TITLE),
+                           ("MAX_STEP_TEXT", help_bundle.MAX_STEP_TEXT),
+                           ("MAX_STEPS", help_bundle.MAX_STEPS),
+                           ("MAX_FILE_BYTES", help_schema.MAX_FILE_BYTES)):
             with self.subTest(name=name):
-                self.assertEqual(getattr(lint, f"HELP_{name}"), getattr(help_schema, name))
-        for name in ("ID", "PLACEHOLDER", "IMAGE"):
+                self.assertEqual(getattr(lint, f"HELP_{name}"), core)
+        for name, core in (("ID", help_bundle.TOPIC_ID), ("CHECKED", help_schema._CHECKED),
+                           ("PLACEHOLDER", help_schema.PLACEHOLDER), ("IMAGE", help_schema._IMAGE)):
             with self.subTest(name=name):
-                self.assertEqual(getattr(lint, f"_HELP_{name}").pattern,
-                                 getattr(help_schema, f"_{name}" if name != "PLACEHOLDER" else name).pattern)
+                self.assertEqual(getattr(lint, f"_HELP_{name}").pattern, core.pattern)
 
 
 if __name__ == "__main__":

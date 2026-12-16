@@ -199,7 +199,8 @@ PERMISSION_KEYS = {
     "set_sales_doc_prices", "use_ai_assistant", "view_contacts", "view_dashboards",
     "view_documents", "view_financial_reports", "view_inventory", "view_inventory_costs",
     "view_payments", "view_subscriptions", "view_fixed_assets", "manage_fixed_assets",
-    "check_fixed_assets",
+    "check_fixed_assets", "send_statements", "answer_bank_questions",
+    "reallocate_restricted_funds", "automate_billing", "automate_sending", "automate_collection",
 }
 # The rest mirror celerp/modules/loader.py in Celerp 2.5.4, name for name.
 PERMISSION_ENTRY_KEYS = ("permission", "write_permission")
@@ -1151,19 +1152,25 @@ def _help_problems(manifest: dict, folder: Path) -> list[str]:
     return _help_page_problems(path, str(manifest.get("name") or folder.name))
 
 
-# Celerp's help page format (celerp/help/schema.py), name for name: one JSON file
-# per page in the help folder. Celerp skips a page that breaks it, with only a log
-# line, so here each one is a problem.
+# Celerp's help page format (celerp/help/schema.py, with the shared limits of
+# celerp/help/bundle.py), name for name: one JSON file per page in the help folder.
+# Celerp skips a page that breaks it, with only a log line, so here each one is a problem.
 HELP_PAGE_KEYS = frozenset({"id", "title", "summary", "keywords", "routes", "permission",
                             "order", "steps", "related"})
+# Optional page key: the content hash of the screens the page was last checked against.
+HELP_OPTIONAL_PAGE_KEYS = frozenset({"checked"})
 HELP_STEP_KEYS = frozenset({"text", "labels", "image", "capture"})
-HELP_CAPTURE_KEYS = frozenset({"route", "selector", "actions"})
-HELP_ACTION_VERBS = frozenset({"click", "fill", "press", "wait"})
+HELP_CAPTURE_KEYS = frozenset({"route", "selector", "actions", "evidence"})
+# One verb per action; "fill" also carries the text to type, "select" the option's value,
+# "upload" the text of the file.
+HELP_ACTION_VERBS = frozenset({"click", "fill", "select", "upload", "press", "wait"})
+HELP_VALUED_VERBS = frozenset({"fill", "select", "upload"})
 HELP_MAX_TITLE = 120
 HELP_MAX_STEP_TEXT = 500
 HELP_MAX_STEPS = 20
 HELP_MAX_FILE_BYTES = 64 * 1024
 _HELP_ID = re.compile(r"^[a-z0-9-]+\.[a-z0-9-]+$")
+_HELP_CHECKED = re.compile(r"^[0-9a-f]{64}$")
 _HELP_PLACEHOLDER = re.compile(r"\{([a-z0-9_]+)\}")
 _HELP_IMAGE = re.compile(r"^img/[A-Za-z0-9][A-Za-z0-9_-]*\.webp$")
 
@@ -1196,8 +1203,9 @@ def _help_file_errors(path: Path, prefix: str) -> tuple[str | None, list[str]]:
     return (None if errors else data["id"]), errors
 
 
-def _help_keys(where: str, data: dict, allowed: frozenset[str]) -> list[str]:
-    errors = [f"{where}unknown key {k!r}" for k in sorted(set(data) - allowed)]
+def _help_keys(where: str, data: dict, allowed: frozenset[str],
+               optional: frozenset[str] = frozenset()) -> list[str]:
+    errors = [f"{where}unknown key {k!r}" for k in sorted(set(data) - allowed - optional)]
     errors += [f"{where}missing key {k!r}" for k in sorted(allowed - set(data))]
     return errors
 
@@ -1206,7 +1214,33 @@ def _help_str_list(value) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
-def _help_capture_errors(where: str, capture) -> list[str]:
+def _help_filled(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _help_entry_errors(title, summary, texts) -> list[str]:
+    """The problems of a page's title, summary and step texts (bundle.entry_problems)."""
+    errors = []
+    if not _help_filled(title):
+        errors.append("title must be a non-empty string")
+    elif len(title) > HELP_MAX_TITLE:
+        errors.append(f"title is longer than {HELP_MAX_TITLE} characters")
+    if not _help_filled(summary):
+        errors.append("summary must be a non-empty string")
+    if not isinstance(texts, list) or not texts:
+        errors.append("steps must be a non-empty list")
+    elif len(texts) > HELP_MAX_STEPS:
+        errors.append(f"a page has at most {HELP_MAX_STEPS} steps")
+    else:
+        for n, text in enumerate(texts, 1):
+            if not _help_filled(text):
+                errors.append(f"step {n}: text must be a non-empty string")
+            elif len(text) > HELP_MAX_STEP_TEXT:
+                errors.append(f"step {n}: text is longer than {HELP_MAX_STEP_TEXT} characters")
+    return errors
+
+
+def _help_capture_errors(where: str, capture, labels) -> list[str]:
     if not isinstance(capture, dict):
         return [f"{where}capture must be an object"]
     errors = _help_keys(f"{where}capture ", capture, HELP_CAPTURE_KEYS)
@@ -1223,10 +1257,19 @@ def _help_capture_errors(where: str, capture) -> list[str]:
         verbs = set(action) & HELP_ACTION_VERBS if isinstance(action, dict) else set()
         extra = set(action) - HELP_ACTION_VERBS - {"value"} if isinstance(action, dict) else set()
         if (len(verbs) != 1 or extra or not all(isinstance(v, str) for v in action.values())
-                or ("value" in action) != ("fill" in action)):
+                or ("value" in action) != bool(verbs & HELP_VALUED_VERBS)):
             errors.append(f"{where}capture action {n} must be one of "
                           '{"click": selector}, {"fill": selector, "value": text}, '
+                          '{"select": selector, "value": option value}, '
+                          '{"upload": file input selector, "value": file text}, '
                           '{"press": key} or {"wait": selector}')
+    evidence = capture["evidence"]
+    if not (_help_str_list(evidence) and evidence and all(e.strip() for e in evidence)):
+        return [*errors, f"{where}capture evidence must be a non-empty list of selectors or {{label}} names"]
+    names = {m.group(1) for e in evidence for m in _HELP_PLACEHOLDER.finditer(e)}
+    if isinstance(labels, dict):
+        errors += [f"{where}capture evidence {{{k}}} is not one of the step's labels"
+                   for k in sorted(names - set(labels))]
     return errors
 
 
@@ -1238,10 +1281,6 @@ def _help_step_errors(n: int, step) -> list[str]:
     if errors:
         return errors
     text, labels, image = step["text"], step["labels"], step["image"]
-    if not isinstance(text, str) or not text.strip():
-        errors.append(f"{where}text must be a non-empty string")
-    elif len(text) > HELP_MAX_STEP_TEXT:
-        errors.append(f"{where}text is longer than {HELP_MAX_STEP_TEXT} characters")
     if not isinstance(labels, dict) or not all(
             isinstance(k, str) and isinstance(v, str) and v for k, v in labels.items()):
         errors.append(f"{where}labels must map each placeholder name to a catalog key")
@@ -1253,7 +1292,7 @@ def _help_step_errors(n: int, step) -> list[str]:
             errors.append(f"{where}text has a brace that is not a {{name}} placeholder")
     if image is not None and not (isinstance(image, str) and _HELP_IMAGE.match(image)):
         errors.append(f"{where}image must be null or img/<file>.webp inside the help folder")
-    return [*errors, *_help_capture_errors(where, step["capture"])]
+    return [*errors, *_help_capture_errors(where, step["capture"], labels)]
 
 
 def help_page_errors(data, prefix: str) -> list[str]:
@@ -1261,7 +1300,7 @@ def help_page_errors(data, prefix: str) -> list[str]:
     with `prefix` (schema.validate)."""
     if not isinstance(data, dict):
         return ["page must be a JSON object"]
-    errors = _help_keys("", data, HELP_PAGE_KEYS)
+    errors = _help_keys("", data, HELP_PAGE_KEYS, HELP_OPTIONAL_PAGE_KEYS)
     if errors:
         return errors
     page_id = data["id"]
@@ -1269,13 +1308,10 @@ def help_page_errors(data, prefix: str) -> list[str]:
         errors.append("id must look like <module>.<page>, lower case letters, digits and -")
     elif page_id.split(".", 1)[0] != prefix:
         errors.append(f"id must start with {prefix!r}, the module that ships the page")
-    title = data["title"]
-    if not isinstance(title, str) or not title.strip():
-        errors.append("title must be a non-empty string")
-    elif len(title) > HELP_MAX_TITLE:
-        errors.append(f"title is longer than {HELP_MAX_TITLE} characters")
-    if not isinstance(data["summary"], str) or not data["summary"].strip():
-        errors.append("summary must be a non-empty string")
+    steps = data["steps"]
+    texts = [s.get("text") if isinstance(s, dict) else None for s in steps] \
+        if isinstance(steps, list) else steps
+    errors += _help_entry_errors(data["title"], data["summary"], texts)
     for key in ("keywords", "related"):
         if not _help_str_list(data[key]):
             errors.append(f"{key} must be a list of strings")
@@ -1285,12 +1321,9 @@ def help_page_errors(data, prefix: str) -> list[str]:
         errors.append("permission must be a permission key or null")
     if not isinstance(data["order"], int) or isinstance(data["order"], bool):
         errors.append("order must be a whole number")
-    steps = data["steps"]
-    if not isinstance(steps, list) or not steps:
-        errors.append("steps must be a non-empty list")
-    elif len(steps) > HELP_MAX_STEPS:
-        errors.append(f"a page has at most {HELP_MAX_STEPS} steps")
-    else:
+    if "checked" in data and not (isinstance(data["checked"], str) and _HELP_CHECKED.match(data["checked"])):
+        errors.append("checked must be 64 lower case hex digits")
+    if isinstance(steps, list) and len(steps) <= HELP_MAX_STEPS:
         for n, step in enumerate(steps, 1):
             errors += _help_step_errors(n, step)
     return errors
