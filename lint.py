@@ -121,11 +121,15 @@ SLOT_NAMES = {
     "doc_finalize_hook", "on_doc_payment", "inventory_in_production", "item_lineage_guard",
     "demo_records", "background_loop", "doc_asset_lines", "fixed_asset_rules", "label_source",
     "import_target", "turn_off_preflight", "tax_compliance", "statutory_outcome",
+    "on_company_restored", "on_company_module_enabled", "on_books_currency_set",
+    "doc_status_guard", "periodic_operation", "doc_posting_dependents", "record_names",
 }
 # Slots whose answer the books are judged by: Celerp takes them from its own modules
 # only and refuses a module of anyone else's that fills one.
 FIRST_PARTY_SLOTS = {"inventory_in_production", "demo_records", "background_loop",
-                     "doc_asset_lines", "turn_off_preflight"}
+                     "doc_asset_lines", "turn_off_preflight", "on_company_restored",
+                     "on_company_module_enabled", "on_books_currency_set", "periodic_operation",
+                     "doc_posting_dependents"}
 # The slots a module built from this template may fill.
 PUBLIC_SLOTS = SLOT_NAMES - FIRST_PARTY_SLOTS
 # The event-type prefixes Celerp projects itself. An event type has one handler: the
@@ -175,7 +179,9 @@ RESERVED_TABLES = frozenset({
     "ai_usage", "alembic_version", "bank_accounts", "bank_statement_lines", "companies",
     "company_peer_accounts", "company_peer_attention", "company_peer_deliveries",
     "company_peer_grants", "company_peer_identities", "compliance_credentials",
-    "compliance_records", "connector_configs", "connector_sources", "doc_share_tokens",
+    "compliance_records", "connector_configs", "connector_execution_heartbeats",
+    "connector_execution_leases", "connector_first_syncs", "connector_media_tokens",
+    "connector_sources", "doc_share_tokens",
     "import_batches", "instance_meta",
     "label_templates", "ledger", "locations", "marketplace_configs",
     "migration_attachment_fetches", "migration_batch_files", "migration_cleanup_tasks",
@@ -183,7 +189,7 @@ RESERVED_TABLES = frozenset({
     "notification_reads", "notifications", "outbound_queue", "password_reset_notices",
     "password_resets", "payment_closures", "payment_recoveries", "projections",
     "reconciliation_rules", "reconciliation_sessions", "session_registry",
-    "statutory_operations", "supporter_badges", "sync_runs", "system_runtime_state", "unmatched_payments",
+    "statutory_operations", "subscription_email_attempts", "supporter_badges", "sync_runs", "system_runtime_state", "unmatched_payments",
     "unmatched_refunds", "user_auth_state", "user_companies", "users", "work_centers",
 })
 # Celerp's permission registry (celerp/services/permissions.py). A slot entry's
@@ -218,20 +224,27 @@ CALLABLE_SLOTS = {
     "doc_detail_actions": ("render", False),
     "doc_detail_badges": ("render", False),
     "on_company_created": ("handler", True),
+    "on_company_restored": ("handler", True),
+    "on_company_module_enabled": ("handler", True),
     "on_modules_ready": ("handler", True),
+    "on_books_currency_set": ("handler", True),
     "doc_finalize_hook": ("handler", True),
     "statutory_outcome": ("handler", True),
     "on_doc_payment": ("handler", True),
     "projection_handler": ("handler", False),
     "inventory_in_production": ("handler", True),
     "item_lineage_guard": ("handler", True),
+    "doc_status_guard": ("handler", True),
     "demo_records": ("handler", True),
     "background_loop": ("handler", True),
+    "periodic_operation": ("handler", True),
     "doc_asset_lines": ("handler", True),
+    "doc_posting_dependents": ("handler", True),
     "fixed_asset_rules": ("handler", False),
     "tax_compliance": ("handler", False),
     "label_source": ("handler", True),
     "import_target": ("handler", True),
+    "record_names": ("handler", True),
     "turn_off_preflight": ("handler", True),
 }
 # Callable slots Celerp calls with keyword arguments only, and those arguments. The
@@ -240,11 +253,15 @@ CALLABLE_SLOTS = {
 HANDLER_KEYWORDS = {
     "inventory_in_production": ("session", "company_id"),
     "item_lineage_guard": ("session", "entry", "transition"),
+    "doc_status_guard": ("session", "entry", "transition"),
     "demo_records": ("session", "company_id", "user_id"),
     "background_loop": (),
+    "periodic_operation": ("session", "company_id", "today", "budget"),
     "doc_asset_lines": ("session", "company_id", "user_id", "doc_id", "doc", "change"),
+    "doc_posting_dependents": ("session", "company_id", "user_id", "doc_id", "relabel"),
     "label_source": ("session", "company_id", "ids"),
     "import_target": ("session", "company_id", "user_id", "rows", "as_at", "source", "body"),
+    "record_names": ("session", "company_id", "settings", "role", "ids"),
     "turn_off_preflight": ("session", "company_id"),
 }
 # Package names Celerp keeps for itself, and the prefix of its own modules' packages.
@@ -265,7 +282,8 @@ _LABEL_KEYS = {"label": (_TEXT, False), "label_key": (_TEXT, False)}
 # be empty). Callable keys, destinations and permissions have their own rules above.
 SLOT_ENTRY_KEYS = {
     "nav": {**_LABEL_KEYS, "key": (_TEXT, False), "group": ((str, type(None)), False),
-            "order": (_NUMBER, False)},
+            "order": (_NUMBER, False), "verticals": ((list,), False),
+            "help": (_TEXT, False), "settings_help": (_TEXT, False)},
     "bulk_action": {**_LABEL_KEYS, "action_type": (_TEXT, False)},
     "send_to_targets": {**_LABEL_KEYS, "doc_type": (_TEXT, True)},
     "catalog_channel": {**_LABEL_KEYS, "id": (_TEXT, True), "marker": (_TEXT, False),
@@ -273,25 +291,32 @@ SLOT_ENTRY_KEYS = {
     "item_action": _LABEL_KEYS,
     "pricing_action": _LABEL_KEYS,
     "category_schema": {"category": (_TEXT, True), "fields": ((list,), True)},
-    "projection_handler": {"prefix": (_TEXT, True)},
+    "projection_handler": {"prefix": (_TEXT, True), "permission": (_TEXT, False)},
     "search_provider": {"result_key": (_TEXT, True)},
     "doc_detail_actions": {},
     "doc_detail_badges": {},
     "on_company_created": {},
+    "on_company_restored": {},
+    "on_company_module_enabled": {},
     "on_modules_ready": {},
+    "on_books_currency_set": {},
     "doc_finalize_hook": {},
     "statutory_outcome": {},
     "on_doc_payment": {},
     "inventory_in_production": {},
     "item_lineage_guard": {},
+    "doc_status_guard": {},
     "demo_records": {},
     "background_loop": {},
+    "periodic_operation": {"module": (_TEXT, True)},
     "doc_asset_lines": {},
+    "doc_posting_dependents": {},
     "fixed_asset_rules": {"kind": (_TEXT, True), "key": (_TEXT, True)},
     "tax_compliance": {"kind": (_TEXT, True), "key": (_TEXT, True)},
     "label_source": {"entity_type": (_TEXT, True), "label_key": (_TEXT, True), "keys": ((list,), True),
                      "preset": ((dict,), True)},
     "import_target": {"kind": (_TEXT, True)},
+    "record_names": {},
     "turn_off_preflight": {},
 }
 ENTRY_TYPE_NAMES = {str: "text", int: "a number", float: "a number", bool: "true or false",

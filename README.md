@@ -258,8 +258,8 @@ A module may fill these slots: `nav`, `search_provider`, `bulk_action`,
 `item_action`, `pricing_action`, `doc_detail_actions`, `doc_detail_badges`,
 `category_schema`, `send_to_targets`, `catalog_channel`, `projection_handler`,
 `on_company_created`, `on_modules_ready`, `doc_finalize_hook`, `on_doc_payment`,
-`item_lineage_guard`, `fixed_asset_rules`, `label_source`, `import_target`,
-`tax_compliance`, `statutory_outcome`. From
+`item_lineage_guard`, `doc_status_guard`, `fixed_asset_rules`, `label_source`,
+`import_target`, `tax_compliance`, `statutory_outcome`, `record_names`. From
 Celerp 2.5.4 the loader refuses a module that fills any other slot name, and
 `inventory_in_production` is filled by Celerp's own modules only. The slots for
 fixed assets (`fixed_asset_rules`, `label_source`, `import_target`), the nav
@@ -268,7 +268,11 @@ fixed assets (`fixed_asset_rules`, `label_source`, `import_target`), the nav
 keeps `demo_records`, `background_loop`, `doc_asset_lines` and `turn_off_preflight`
 for its own modules. `tax_compliance` and `statutory_outcome` arrive with the
 Celerp release that adds tax compliance modules; a release before it refuses a
-module that fills either. Celerp also refuses a module whose slot entries break any of these:
+module that fills either. `doc_status_guard` and `record_names` need the Celerp
+release that adds them, which also keeps `on_company_restored`,
+`on_company_module_enabled`, `on_books_currency_set`, `periodic_operation` and
+`doc_posting_dependents` for its own modules; a release before it refuses a module
+that fills either. Celerp also refuses a module whose slot entries break any of these:
 
 - Each entry is a dict, and carries what the code reading its slot takes from
   it, in the type it reads it as: `nav` `order` is a number and `key`, `label`
@@ -276,7 +280,9 @@ module that fills either. Celerp also refuses a module whose slot entries break 
   `catalog_channel` entry names its `id`; a `category_schema` entry names its
   `category` and a list of `fields`, each a dict with a text `key` and, where
   given, text `label` and `type` and a list of `options`; a `bulk_action`
-  `action_type` is `htmx` or `navigate`.
+  `action_type` is `htmx` or `navigate`. `nav` `help` and `settings_help` name
+  help pages as text and `verticals` is a list; a `projection_handler`
+  `permission` is text.
 - `permission` and `write_permission`, where present, name keys from Celerp's
   permission registry.
 - `requires_connector`, where set, is a connector id string.
@@ -293,13 +299,21 @@ module that fills either. Celerp also refuses a module whose slot entries break 
   and `doc_detail_badges`) gives one `module:function` that resolves to a
   callable in your module's own files. It is an `async def` exactly where Celerp
   awaits it (`search_provider`, `on_company_created`, `on_modules_ready`,
-  `doc_finalize_hook`, `statutory_outcome`, `on_doc_payment`, `item_lineage_guard`) and a plain (not
+  `doc_finalize_hook`, `statutory_outcome`, `on_doc_payment`, `item_lineage_guard`,
+  `doc_status_guard`, `record_names`) and a plain (not
   async) callable everywhere else.
 - Celerp calls the `item_lineage_guard` handler with keyword arguments only, so
   it takes exactly `session, entry, transition` and no other parameter, none
   positional-only and no `*args` or `**kwargs`. It runs on every live item
   event, after it is applied and before its effects are booked, and refuses the
   event by raising.
+- Celerp calls the `doc_status_guard` handler the same way, with exactly
+  `session, entry, transition`, on every live document event that changes the
+  document, after it is applied and before it commits; raising refuses the event.
+- Celerp calls the `record_names` handler with exactly
+  `session, company_id, settings, role, ids` when a proposed change is stored. It
+  returns `{id: name}` for the ids that are your module's own records and that the
+  role may read, and the confirm card shows the name in place of the id.
 
 Every top-level manifest field must also hold the one type Celerp reads it as;
 `python lint.py` reports each of these.

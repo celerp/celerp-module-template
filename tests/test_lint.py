@@ -852,6 +852,7 @@ HOOKS = (
     "async def lineage_guard(*, session, entry, transition):\n    return None\n\n\n"
     "async def in_production(session, company_id):\n    return 0\n\n\n"
     "async def label_rows(*, session, company_id, ids):\n    return []\n\n\n"
+    "async def record_names(*, session, company_id, settings, role, ids):\n    return {}\n\n\n"
     "async def import_rows(*, session, company_id, user_id, rows, as_at, source, body):\n"
     "    return {}\n"
 )
@@ -969,7 +970,9 @@ class TestCallableSlots(unittest.TestCase):
     def test_async_exactly_where_awaited(self):
         # The keyword slots take exact arguments as well (TestHandlerKeywords).
         for slot, (key, awaited) in sorted(lint.CALLABLE_SLOTS.items()):
-            if slot in lint.HANDLER_KEYWORDS:
+            # Celerp refuses a module of anyone else's that fills a first-party slot, by
+            # name, without reading its entries.
+            if slot in lint.HANDLER_KEYWORDS or slot in lint.FIRST_PARTY_SLOTS:
                 continue
             for name, is_async in (("sync_fn", False), ("async_fn", True), ("Klass", False),
                                    ("lam", False), ("alias", True)):
@@ -1032,11 +1035,15 @@ class TestHandlerKeywords(unittest.TestCase):
         self.assertEqual(lint.HANDLER_KEYWORDS, {
             "inventory_in_production": ("session", "company_id"),
             "item_lineage_guard": ("session", "entry", "transition"),
+            "doc_status_guard": ("session", "entry", "transition"),
             "demo_records": ("session", "company_id", "user_id"),
             "background_loop": (),
+            "periodic_operation": ("session", "company_id", "today", "budget"),
             "doc_asset_lines": ("session", "company_id", "user_id", "doc_id", "doc", "change"),
+            "doc_posting_dependents": ("session", "company_id", "user_id", "doc_id", "relabel"),
             "label_source": ("session", "company_id", "ids"),
             "import_target": ("session", "company_id", "user_id", "rows", "as_at", "source", "body"),
+            "record_names": ("session", "company_id", "settings", "role", "ids"),
             "turn_off_preflight": ("session", "company_id"),
         })
         for slot in lint.HANDLER_KEYWORDS:
@@ -1274,7 +1281,8 @@ def _help_page(**changes) -> dict:
     page = {"id": "acme-thing.start", "title": "Start", "summary": "Where to begin.",
             "keywords": [], "routes": ["/thing"], "permission": None, "order": 1,
             "steps": [{"text": "Open {page}.", "labels": {"page": "thing.nav"}, "image": None,
-                       "capture": {"route": "/thing", "selector": "main", "actions": []}}],
+                       "capture": {"route": "/thing", "selector": "main", "actions": [],
+                                   "evidence": ["main"]}}],
             "related": []}
     page.update(changes)
     return {k: v for k, v in page.items() if v is not None or k == "permission"}
@@ -1308,9 +1316,11 @@ class TestHelpPages(unittest.TestCase):
             "order": _help_page(order=True),
             "steps": _help_page(steps=[]),
             "placeholder": _help_page(steps=[{"text": "Open {page}.", "labels": {}, "image": None,
-                                              "capture": {"route": "/t", "selector": "m", "actions": []}}]),
+                                              "capture": {"route": "/t", "selector": "m", "actions": [],
+                                                          "evidence": ["m"]}}]),
             "image": _help_page(steps=[{"text": "Open.", "labels": {}, "image": "../x.png",
-                                        "capture": {"route": "/t", "selector": "m", "actions": []}}]),
+                                        "capture": {"route": "/t", "selector": "m", "actions": [],
+                                                          "evidence": ["m"]}}]),
             "action": _help_page(steps=[{"text": "Open.", "labels": {}, "image": None,
                                          "capture": {"route": "/t", "selector": "m",
                                                      "actions": [{"click": "a", "value": "b"}]}}]),
@@ -1597,6 +1607,13 @@ VALID_ENTRIES = {
     "doc_finalize_hook": [{"handler": "thing.hooks:async_fn"}],
     "on_doc_payment": [{"handler": "thing.hooks:async_fn"}],
     "item_lineage_guard": [{"handler": "thing.hooks:lineage_guard"}],
+    "doc_status_guard": [{"handler": "thing.hooks:lineage_guard"}],
+    "record_names": [{"handler": "thing.hooks:record_names"}],
+    "on_company_restored": [{"handler": "thing.hooks:async_fn"}],
+    "on_company_module_enabled": [{"handler": "thing.hooks:async_fn"}],
+    "on_books_currency_set": [{"handler": "thing.hooks:async_fn"}],
+    "periodic_operation": [{"handler": "thing.hooks:async_fn", "module": "acme-thing"}],
+    "doc_posting_dependents": [{"handler": "thing.hooks:async_fn"}],
     "inventory_in_production": [{"handler": "thing.hooks:in_production"}],
     "demo_records": [{"handler": "thing.hooks:async_fn"}],
     "background_loop": [{"handler": "thing.hooks:async_fn"}],
@@ -1636,7 +1653,7 @@ class TestFixedAssetsContract(unittest.TestCase):
                 self.assertEqual(_problems(_with("label_source", permission=permission)), [])
 
     def test_first_party_slots_refused(self):
-        for slot in ("demo_records", "background_loop", "doc_asset_lines", "turn_off_preflight"):
+        for slot in sorted(lint.FIRST_PARTY_SLOTS):
             with self.subTest(slot=slot):
                 self.assertEqual(_problems({**self.PUBLIC, slot: VALID_ENTRIES[slot]}),
                                  [f"Slot {slot!r} is filled by Celerp's own modules only."])
