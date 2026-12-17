@@ -304,16 +304,16 @@ module uses both.
 Three of these rules are enforced, so a mistake surfaces before a restart rather
 than in front of a user:
 
-- Rule 1 and rule 5 are checked by `lint.py:1353` and `lint.py:703`, the slot
-  and table rules above by `lint.py:944` and `lint.py:1463`, the package name rule by
-  `lint.py:1444`, and the route module and migrations rules by `lint.py:1087` and
-  `lint.py:1111`. `tests/test_core_parity.py`
+- Rule 1 and rule 5 are checked by `lint.py:1416` and `lint.py:734`, the slot
+  and table rules above by `lint.py:975` and `lint.py:1526`, the package name rule by
+  `lint.py:1507`, and the route module and migrations rules by `lint.py:1118` and
+  `lint.py:1142`. `tests/test_core_parity.py`
   loads each case through Celerp's own loader and fails wherever lint and the loader
   disagree. Run
   `python lint.py acme-maintenance` (or your renamed folder) before every restart.
 - Rule 2 is checked by a test that renders every view and fails on any class core
   neither styles nor emits: `acme-maintenance/tests/test_render.py:344`.
-- The protected-import rule above is checked by `lint.py` as well (`lint.py:651`),
+- The protected-import rule above is checked by `lint.py` as well (`lint.py:682`),
   so you find out before a restart rather than from a module that will not load,
   and so is a shipped `requirements.txt`. `tests/test_core_parity.py` also checks
   that the three helpers keep the signatures this module calls them with.
@@ -355,14 +355,14 @@ Each `path:line` above, with the exact text of that line. Paths under `celerp/` 
 - `celerp/modules/migrations_runner.py:169`: `async def run_migration_phase(engine, admission: loader.Admission) -> loader.Admission:`
 - `celerp/services/app_paths.py:12`: `def is_app_local_path(path) -> bool:`
 - `celerp/services/permissions.py:57`: `PERMISSIONS: list[Permission] = [`
-- `lint.py:1087`: `def _route_problems(manifest: dict, folder: Path) -> list[str]:`
-- `lint.py:1111`: `def _migrations_problems(manifest: dict, folder: Path) -> list[str]:`
-- `lint.py:1353`: `def _str_rendered_fragments(py_file: Path) -> list[str]:`
-- `lint.py:1444`: `def _import_name_problems(folder: Path) -> list[str]:`
-- `lint.py:1463`: `def _table_prefix_problems(manifest: dict) -> list[str]:`
-- `lint.py:651`: `def _protected_imports(py_file: Path) -> set[str]:`
-- `lint.py:703`: `def _ignored_parts(manifest: dict) -> list[str]:`
-- `lint.py:944`: `def _slot_problems(manifest: dict, folder: Path) -> list[str]:`
+- `lint.py:1118`: `def _route_problems(manifest: dict, folder: Path) -> list[str]:`
+- `lint.py:1142`: `def _migrations_problems(manifest: dict, folder: Path) -> list[str]:`
+- `lint.py:1416`: `def _str_rendered_fragments(py_file: Path) -> list[str]:`
+- `lint.py:1507`: `def _import_name_problems(folder: Path) -> list[str]:`
+- `lint.py:1526`: `def _table_prefix_problems(manifest: dict) -> list[str]:`
+- `lint.py:682`: `def _protected_imports(py_file: Path) -> set[str]:`
+- `lint.py:734`: `def _ignored_parts(manifest: dict) -> list[str]:`
+- `lint.py:975`: `def _slot_problems(manifest: dict, folder: Path) -> list[str]:`
 - `ui/components/files.py:166`: `def files_section(`
 - `ui/components/shell.py:2825`: `return [item for item in module_nav(settings) if slot_permission_allows(item, settings, role)]`
 - `ui/components/shell.py:3083`: `def page_header(title: str, *actions: FT) -> FT:`
