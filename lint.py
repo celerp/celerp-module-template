@@ -137,6 +137,8 @@ PUBLIC_SLOTS = SLOT_NAMES - FIRST_PARTY_SLOTS
 KERNEL_PROJECTION_PREFIXES = {"sys.", "tax_return.", "mp.", "shop.sync."}
 # How each table a module owns travels with a company backup.
 COMPANY_BACKUP_VALUES = {"include", "exclude"}
+# The table names company_backup may hold (celerp/modules/importer.py TABLE_NAME).
+TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 # The keys a nav slot entry may carry (ui/components/shell.py builds the sidebar).
 NAV_ITEM_KEYS = {
     "group", "key", "href", "label", "label_key", "order", "settings_href",
@@ -188,7 +190,7 @@ RESERVED_TABLES = frozenset({
     "migration_entity_maps", "migration_runs", "migration_templates",
     "notification_reads", "notifications", "outbound_queue", "password_reset_notices",
     "password_resets", "payment_closures", "payment_recoveries", "projections",
-    "reconciliation_rules", "reconciliation_sessions", "session_registry",
+    "receipt_allocations", "reconciliation_rules", "reconciliation_sessions", "session_registry",
     "statutory_operations", "subscription_email_attempts", "supporter_badges", "sync_runs", "system_runtime_state", "unmatched_payments",
     "unmatched_refunds", "user_auth_state", "user_companies", "users", "work_centers",
 })
@@ -1478,11 +1480,18 @@ def _company_backup_problems(manifest: dict, files: list[Path]) -> list[str]:
     declared = manifest.get("company_backup", {})
     prefix = manifest.get("table_prefix", "")
     problems = []
+    if (prefix or manifest.get("migrations")) and not declared:
+        problems.append("company_backup is missing - Celerp refuses to install a module that "
+                        "declares a table prefix or migrations until it says how each of its "
+                        "tables travels with a company backup")
     for table, how in sorted(declared.items(), key=lambda pair: repr(pair[0])):
         if not (isinstance(how, str) and how in COMPANY_BACKUP_VALUES):
             problems.append(f"company_backup says {how!r} for {table!r} - it must be \"include\" "
                             "(company data) or \"exclude\" (installation state such as credentials)")
-        if not (prefix and str(table).startswith(prefix)):
+        if not (isinstance(table, str) and TABLE_NAME.fullmatch(table)):
+            problems.append(f"company_backup names {table!r}, which is not a table name - "
+                            "lowercase letters, digits and '_', 63 characters at most")
+        elif not (prefix and table.startswith(prefix)):
             problems.append(f"company_backup names {table!r}, which is not one of this module's "
                             f"tables (they start with table_prefix {prefix!r})")
     for table in sorted(_owned_tables(files) - set(declared)):
@@ -1571,7 +1580,7 @@ def check(folder: Path) -> tuple[list[str], list[str]]:
                 and not (value is None and field in MANIFEST_KEYS - CHECKED_WHEN_NONE)}
 
     for field in REQUIRED_FIELDS:
-        if field not in wrong and not manifest.get(field):
+        if field not in wrong and not str(manifest.get(field) or "").strip():
             problems.append(f"manifest missing required field: {field!r}")
     name = manifest.get("name", "")
     if name and (len(name) > NAME_MAX or not name[0].isalnum()

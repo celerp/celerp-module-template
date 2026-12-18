@@ -200,7 +200,26 @@ class TestCoreParity(unittest.TestCase):
             self.addCleanup(lambda p=path: p.exists() and p.chmod(0o700))
         return folder, pkg
 
+    @staticmethod
+    def _install_refuses(folder: pathlib.Path) -> bool:
+        """The manifest checks an install runs before it lands the module
+        (importer._finish, then _land), read the way an install reads it."""
+        try:
+            manifest = importer._read_manifest((folder / "__init__.py").read_text(encoding="utf-8"))
+            name = str(manifest.get("name", ""))
+            importer._validate_name(name)
+            importer._check_min_version(manifest)
+            if importer.pack_refusal(manifest):
+                return True
+            importer._validate_table_prefix(name, manifest)
+            importer._validate_company_backup(name, manifest)
+        except importer.ModuleImportError:
+            return True
+        return False
+
     def _core_refuses(self, folder: pathlib.Path, pkg: str) -> bool:
+        if self._install_refuses(folder):
+            return True  # a module lint passes has to install, not only load
         path_before, modules_before = list(sys.path), set(sys.modules)
         try:
             with mock.patch.object(loader, "_first_party_lock", lambda: {}):
@@ -510,6 +529,25 @@ class TestCoreParity(unittest.TestCase):
             folder, _ = self._write(case, flat=False)
             self.assertTrue(any("unknown slot" in p for p in lint.check(folder)[0]))
 
+    def test_required_fields(self):
+        """name and version are required and must hold more than white space."""
+        cases = [Case({"nav": [_base("nav")]}, version=v) for v in ("0.1.0", "", " ", "\t")]
+        self.assertParity(cases)
+
+    def test_company_backup_at_install(self):
+        """A module that declares a table_prefix says how each of its tables travels
+        with a company backup, under a table name Celerp accepts."""
+        backups = (ABSENT, None, {}, {"{pkg}_items": "include"}, {"{pkg}_items": "exclude"},
+                   {"{pkg}_items": "yes"}, {"{pkg}_Items": "include"}, {"{pkg}_items-x": "include"},
+                   {"{pkg}_" + "x" * 60: "include"}, {"other_items": "include"})
+        cases = [Case(files=ROUTES, ui_routes="{pkg}.ui_routes")]
+        for backup in backups:
+            fields = {"ui_routes": "{pkg}.ui_routes", "table_prefix": "{pkg}_"}
+            if backup is not ABSENT:
+                fields["company_backup"] = backup
+            cases.append(Case(files=ROUTES, **fields))
+        self.assertParity(cases)
+
     def test_module_name(self):
         """The name Celerp admits a module under: its characters and its length."""
         names = ("acme-x", "acme_x", "Acme9", "9acme", "a" * 64, "a" * 65, "-acme", "_acme",
@@ -578,7 +616,9 @@ class TestCoreParity(unittest.TestCase):
         with _, stay inside the module."""
         migration = "def upgrade():\n    pass\n"
         files = {**ROUTES, "{pkg}/migrations/__init__.py": "", "{pkg}/migrations/m001.py": migration}
-        cases = [Case(files=files, ui_routes="{pkg}.ui_routes", table_prefix="acme_", migrations=m)
+        backup = {"acme_things": "include"}
+        cases = [Case(files=files, ui_routes="{pkg}.ui_routes", table_prefix="acme_",
+                      company_backup=backup, migrations=m)
                  for m in ("{pkg}.migrations", "{pkg}.absent", "../outside", "/tmp", "{pkg}/migrations",
                            "{pkg}..migrations", "{pkg}.migrations.", "1x.migrations", "{pkg}.mig-rations",
                            "{pkg}")]
@@ -586,7 +626,7 @@ class TestCoreParity(unittest.TestCase):
                               ("{pkg}.migrations", {"{pkg}/migrations/m002.py": migration}),
                               ("{pkg}.migrations", {"{pkg}/migrations/_helper.py": migration})):
             cases.append(Case(files=files, links=link, ui_routes="{pkg}.ui_routes",
-                              table_prefix="acme_", migrations=package))
+                              table_prefix="acme_", company_backup=backup, migrations=package))
         self.assertParity(cases)
 
     def test_manifest_declaration(self):
@@ -639,7 +679,7 @@ class TestCoreParity(unittest.TestCase):
             cases.append(Case(files={**ROUTES, "{pkg}/migrations/__init__.py": "",
                                      "{pkg}/migrations/m001.py": migration + extra},
                               ui_routes="{pkg}.ui_routes", table_prefix="acme_",
-                              migrations="{pkg}.migrations"))
+                              company_backup={"acme_things": "include"}, migrations="{pkg}.migrations"))
         cases += [Case({"nav": [_base("nav")]}, init="{manifest}" + extra)
                   for extra in ("vars()['x'] = 1\n", "x = 1\n")]
         self.assertParity(cases)
@@ -758,15 +798,13 @@ class TestCoreParity(unittest.TestCase):
                 manifest["table_prefix"] = prefix
             if migrations is not ABSENT:
                 manifest["migrations"] = migrations
+            if isinstance(prefix, str):
+                manifest["company_backup"] = {f"{prefix}things": "include"}
             folder, _ = self._write(Case(files=ROUTES, ui_routes="{pkg}.ui_routes", **manifest),
                                     flat=False)
             lint_refuses = bool(lint.check(folder)[0])
             with mock.patch.dict(os.environ, {"MODULE_DIR": str(modules)}):
-                try:
-                    importer._validate_table_prefix(folder.name, manifest)
-                    core = False
-                except importer.ModuleImportError:
-                    core = True
+                core = self._install_refuses(folder)
             total += 1
             refused += core
             if lint_refuses != core:
@@ -889,6 +927,7 @@ class TestCoreParity(unittest.TestCase):
         self.assertEqual(lint.CALLABLE_SLOTS, loader._CALLABLE_SLOTS)
         self.assertEqual(lint.RESERVED_TABLES, importer.reserved_tables("acme-thing"))
         self.assertEqual(lint.MIN_TABLE_PREFIX_LEN, importer.MIN_TABLE_PREFIX_LEN)
+        self.assertEqual(lint.TABLE_NAME.pattern, importer.TABLE_NAME.pattern)
         self.assertEqual(lint.NAME_MAX, importer._NAME_MAX)
         self.assertEqual(lint.PRICING_ACTION_KEYS, set(loader._PRICING_ACTION_KEYS))
         self.assertEqual(lint.PRICING_ACTION_PLACEHOLDERS, set(loader._PRICING_ACTION_PLACEHOLDERS))

@@ -802,7 +802,7 @@ class TestManifestFieldTypes(unittest.TestCase):
         self.assertEqual(self._problems(
             label="Thing", description="Does things", author="Acme", min_celerp_version="2.5.4",
             depends_on=["acme-base"], locales={}, slots={}, migrations="thing.migrations",
-            table_prefix="acme_", company_backup={}), [])
+            table_prefix="acme_", company_backup={"acme_things": "include"}), [])
 
     def test_none_is_an_absent_optional_field(self):
         # Celerp reads None the same as a missing key, except for the fields it checks
@@ -1103,7 +1103,8 @@ class TestReservedTables(unittest.TestCase):
         for prefix in ("acme_", "labelz_", "banking_", "accounts_"):
             with self.subTest(prefix=prefix):
                 self.assertEqual(
-                    lint.check(_module("acme-thing", extra=f'"table_prefix": {prefix!r},'))[0], [])
+                    lint.check(_module("acme-thing", extra=f'"table_prefix": {prefix!r}, '
+                                       f'"company_backup": {{"{prefix}things": "include"}},'))[0], [])
 
 
 class TestModuleName(unittest.TestCase):
@@ -1179,7 +1180,8 @@ class TestMigrationsPackage(unittest.TestCase):
     (loader.module_migration_files)."""
 
     def _check(self, package, setup=None) -> list[str]:
-        folder = _module("acme-thing", extra=f'"table_prefix": "acme_", "migrations": {package!r},')
+        folder = _module("acme-thing", extra=f'"table_prefix": "acme_", "migrations": {package!r}, '
+                                             '"company_backup": {"acme_things": "include"},')
         (folder / "thing" / "migrations").mkdir()
         (folder / "thing" / "migrations" / "m001.py").write_text("def upgrade():\n    pass\n",
                                                                  encoding="utf-8")

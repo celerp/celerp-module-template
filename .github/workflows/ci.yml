@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: celerp/celerp
-          ref: e2a8920e664907acd3e1e22f3b4ab01386e2ef2f
+          ref: 73225a55ed04c11240b9a4fa142e20e93e24d13e
           path: celerp
       - uses: actions/setup-python@v5
         with:
