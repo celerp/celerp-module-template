@@ -373,6 +373,55 @@ class TestUnknownSlots(unittest.TestCase):
         self.assertEqual([p for p in lint.lint(folder) if "unknown slot" in p], [])
 
 
+class TestTaxComplianceSlots(unittest.TestCase):
+    """The slots a country's tax compliance module fills: tax_compliance entries name
+    a kind, a key and a handler Celerp calls plainly; statutory_outcome names an
+    async callback."""
+
+    EXAMPLE = ROOT / "examples" / "acme-tax-id"
+
+    def _entry(self, entry: str, source: str = "def check(scheme, number):\n    return None\n") -> list[str]:
+        folder = _module("acme-thing", extra=f'"slots": {{"tax_compliance": [{entry}]}},')
+        (folder / "thing" / "compliance.py").write_text(source)
+        return lint.check(folder)[0]
+
+    def test_the_example_module_passes_clean(self):
+        self.assertEqual(lint.lint(self.EXAMPLE), [])
+
+    def test_the_example_answers_as_the_contract_says(self):
+        spec = importlib.util.spec_from_file_location(
+            "acme_tax_id_compliance", self.EXAMPLE / "acme_tax_id" / "compliance.py")
+        compliance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(compliance)
+        self.assertIsNone(compliance.check_number("zz-vat", "zz 123-456-789"))
+        self.assertIsInstance(compliance.check_number("zz-vat", "12345"), str)
+
+    def test_a_complete_entry_passes(self):
+        self.assertEqual(self._entry(
+            '{"kind": "id_validator", "key": "zz-vat", "handler": "thing.compliance:check"}'), [])
+
+    def test_an_entry_without_its_kind_or_key_is_flagged(self):
+        for missing, entry in (("kind", '{"key": "zz-vat", "handler": "thing.compliance:check"}'),
+                               ("key", '{"kind": "id_validator", "handler": "thing.compliance:check"}')):
+            problems = self._entry(entry)
+            self.assertTrue(any("tax_compliance" in p and missing in p for p in problems),
+                            f"{missing}: {problems}")
+
+    def test_an_async_handler_is_flagged(self):
+        problems = self._entry('{"kind": "id_validator", "key": "zz-vat", "handler": "thing.compliance:check"}',
+                               "async def check(scheme, number):\n    return None\n")
+        self.assertTrue(any("tax_compliance" in p and "async" in p for p in problems), problems)
+
+    def test_a_statutory_outcome_callback_is_async(self):
+        for source, clean in (("async def answered(**kw):\n    pass\n", True),
+                              ("def answered(**kw):\n    pass\n", False)):
+            folder = _module("acme-thing", extra='"slots": {"statutory_outcome": '
+                                                 '[{"handler": "thing.compliance:answered"}]},')
+            (folder / "thing" / "compliance.py").write_text(source)
+            problems = [p for p in lint.check(folder)[0] if "statutory_outcome" in p]
+            self.assertEqual(problems == [], clean, problems)
+
+
 class TestSearchProviderSlot(unittest.TestCase):
     """The search_provider slot descriptor: exactly one dict (never a list),
     three required keys, a fixed result_key vocabulary, and no invented keys. A
@@ -753,7 +802,7 @@ class TestManifestFieldTypes(unittest.TestCase):
         self.assertEqual(self._problems(
             label="Thing", description="Does things", author="Acme", min_celerp_version="2.5.4",
             depends_on=["acme-base"], locales={}, slots={}, migrations="thing.migrations",
-            table_prefix="acme_", company_backup={}), [])
+            table_prefix="acme_", company_backup={"acme_things": "include"}), [])
 
     def test_none_is_an_absent_optional_field(self):
         # Celerp reads None the same as a missing key, except for the fields it checks
@@ -803,6 +852,7 @@ HOOKS = (
     "async def lineage_guard(*, session, entry, transition):\n    return None\n\n\n"
     "async def in_production(session, company_id):\n    return 0\n\n\n"
     "async def label_rows(*, session, company_id, ids):\n    return []\n\n\n"
+    "async def record_names(*, session, company_id, settings, role, ids):\n    return {}\n\n\n"
     "async def import_rows(*, session, company_id, user_id, rows, as_at, source, body):\n"
     "    return {}\n"
 )
@@ -920,7 +970,9 @@ class TestCallableSlots(unittest.TestCase):
     def test_async_exactly_where_awaited(self):
         # The keyword slots take exact arguments as well (TestHandlerKeywords).
         for slot, (key, awaited) in sorted(lint.CALLABLE_SLOTS.items()):
-            if slot in lint.HANDLER_KEYWORDS:
+            # Celerp refuses a module of anyone else's that fills a first-party slot, by
+            # name, without reading its entries.
+            if slot in lint.HANDLER_KEYWORDS or slot in lint.FIRST_PARTY_SLOTS:
                 continue
             for name, is_async in (("sync_fn", False), ("async_fn", True), ("Klass", False),
                                    ("lam", False), ("alias", True)):
@@ -983,11 +1035,15 @@ class TestHandlerKeywords(unittest.TestCase):
         self.assertEqual(lint.HANDLER_KEYWORDS, {
             "inventory_in_production": ("session", "company_id"),
             "item_lineage_guard": ("session", "entry", "transition"),
+            "doc_status_guard": ("session", "entry", "transition"),
             "demo_records": ("session", "company_id", "user_id"),
             "background_loop": (),
+            "periodic_operation": ("session", "company_id", "today", "budget"),
             "doc_asset_lines": ("session", "company_id", "user_id", "doc_id", "doc", "change"),
+            "doc_posting_dependents": ("session", "company_id", "user_id", "doc_id", "relabel"),
             "label_source": ("session", "company_id", "ids"),
             "import_target": ("session", "company_id", "user_id", "rows", "as_at", "source", "body"),
+            "record_names": ("session", "company_id", "settings", "role", "ids"),
             "turn_off_preflight": ("session", "company_id"),
         })
         for slot in lint.HANDLER_KEYWORDS:
@@ -1047,7 +1103,8 @@ class TestReservedTables(unittest.TestCase):
         for prefix in ("acme_", "labelz_", "banking_", "accounts_"):
             with self.subTest(prefix=prefix):
                 self.assertEqual(
-                    lint.check(_module("acme-thing", extra=f'"table_prefix": {prefix!r},'))[0], [])
+                    lint.check(_module("acme-thing", extra=f'"table_prefix": {prefix!r}, '
+                                       f'"company_backup": {{"{prefix}things": "include"}},'))[0], [])
 
 
 class TestModuleName(unittest.TestCase):
@@ -1123,7 +1180,8 @@ class TestMigrationsPackage(unittest.TestCase):
     (loader.module_migration_files)."""
 
     def _check(self, package, setup=None) -> list[str]:
-        folder = _module("acme-thing", extra=f'"table_prefix": "acme_", "migrations": {package!r},')
+        folder = _module("acme-thing", extra=f'"table_prefix": "acme_", "migrations": {package!r}, '
+                                             '"company_backup": {"acme_things": "include"},')
         (folder / "thing" / "migrations").mkdir()
         (folder / "thing" / "migrations" / "m001.py").write_text("def upgrade():\n    pass\n",
                                                                  encoding="utf-8")
@@ -1225,7 +1283,8 @@ def _help_page(**changes) -> dict:
     page = {"id": "acme-thing.start", "title": "Start", "summary": "Where to begin.",
             "keywords": [], "routes": ["/thing"], "permission": None, "order": 1,
             "steps": [{"text": "Open {page}.", "labels": {"page": "thing.nav"}, "image": None,
-                       "capture": {"route": "/thing", "selector": "main", "actions": []}}],
+                       "capture": {"route": "/thing", "selector": "main", "actions": [],
+                                   "evidence": ["main"]}}],
             "related": []}
     page.update(changes)
     return {k: v for k, v in page.items() if v is not None or k == "permission"}
@@ -1259,9 +1318,11 @@ class TestHelpPages(unittest.TestCase):
             "order": _help_page(order=True),
             "steps": _help_page(steps=[]),
             "placeholder": _help_page(steps=[{"text": "Open {page}.", "labels": {}, "image": None,
-                                              "capture": {"route": "/t", "selector": "m", "actions": []}}]),
+                                              "capture": {"route": "/t", "selector": "m", "actions": [],
+                                                          "evidence": ["m"]}}]),
             "image": _help_page(steps=[{"text": "Open.", "labels": {}, "image": "../x.png",
-                                        "capture": {"route": "/t", "selector": "m", "actions": []}}]),
+                                        "capture": {"route": "/t", "selector": "m", "actions": [],
+                                                          "evidence": ["m"]}}]),
             "action": _help_page(steps=[{"text": "Open.", "labels": {}, "image": None,
                                          "capture": {"route": "/t", "selector": "m",
                                                      "actions": [{"click": "a", "value": "b"}]}}]),
@@ -1537,6 +1598,8 @@ VALID_ENTRIES = {
         {"key": "size", "label": "Size", "type": "select", "options": ["5", "6"]}]}],
     "on_company_created": [{"handler": "thing.hooks:async_fn"}],
     "on_modules_ready": [{"handler": "thing.hooks:async_fn"}],
+    "statutory_outcome": [{"handler": "thing.hooks:async_fn"}],
+    "tax_compliance": [{"kind": "id_validator", "key": "zz-vat", "handler": "thing.hooks:sync_fn"}],
     "send_to_targets": [{"label": "Quote", "doc_type": "quotation"}],
     "catalog_channel": [{"id": "shop", "label": "Shop", "marker": "S", "can_create": True,
                          "write_permission": "edit_inventory", "requires_connector": "shop"}],
@@ -1546,6 +1609,13 @@ VALID_ENTRIES = {
     "doc_finalize_hook": [{"handler": "thing.hooks:async_fn"}],
     "on_doc_payment": [{"handler": "thing.hooks:async_fn"}],
     "item_lineage_guard": [{"handler": "thing.hooks:lineage_guard"}],
+    "doc_status_guard": [{"handler": "thing.hooks:lineage_guard"}],
+    "record_names": [{"handler": "thing.hooks:record_names"}],
+    "on_company_restored": [{"handler": "thing.hooks:async_fn"}],
+    "on_company_module_enabled": [{"handler": "thing.hooks:async_fn"}],
+    "on_books_currency_set": [{"handler": "thing.hooks:async_fn"}],
+    "periodic_operation": [{"handler": "thing.hooks:async_fn", "module": "acme-thing"}],
+    "doc_posting_dependents": [{"handler": "thing.hooks:async_fn"}],
     "inventory_in_production": [{"handler": "thing.hooks:in_production"}],
     "demo_records": [{"handler": "thing.hooks:async_fn"}],
     "background_loop": [{"handler": "thing.hooks:async_fn"}],
@@ -1585,7 +1655,7 @@ class TestFixedAssetsContract(unittest.TestCase):
                 self.assertEqual(_problems(_with("label_source", permission=permission)), [])
 
     def test_first_party_slots_refused(self):
-        for slot in ("demo_records", "background_loop", "doc_asset_lines", "turn_off_preflight"):
+        for slot in sorted(lint.FIRST_PARTY_SLOTS):
             with self.subTest(slot=slot):
                 self.assertEqual(_problems({**self.PUBLIC, slot: VALID_ENTRIES[slot]}),
                                  [f"Slot {slot!r} is filled by Celerp's own modules only."])

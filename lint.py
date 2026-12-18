@@ -120,19 +120,25 @@ SLOT_NAMES = {
     "send_to_targets", "catalog_channel", "projection_handler", "pricing_action",
     "doc_finalize_hook", "on_doc_payment", "inventory_in_production", "item_lineage_guard",
     "demo_records", "background_loop", "doc_asset_lines", "fixed_asset_rules", "label_source",
-    "import_target", "turn_off_preflight",
+    "import_target", "turn_off_preflight", "tax_compliance", "statutory_outcome",
+    "on_company_restored", "on_company_module_enabled", "on_books_currency_set",
+    "doc_status_guard", "periodic_operation", "doc_posting_dependents", "record_names",
 }
 # Slots whose answer the books are judged by: Celerp takes them from its own modules
 # only and refuses a module of anyone else's that fills one.
 FIRST_PARTY_SLOTS = {"inventory_in_production", "demo_records", "background_loop",
-                     "doc_asset_lines", "turn_off_preflight"}
+                     "doc_asset_lines", "turn_off_preflight", "on_company_restored",
+                     "on_company_module_enabled", "on_books_currency_set", "periodic_operation",
+                     "doc_posting_dependents"}
 # The slots a module built from this template may fill.
 PUBLIC_SLOTS = SLOT_NAMES - FIRST_PARTY_SLOTS
 # The event-type prefixes Celerp projects itself. An event type has one handler: the
 # loader refuses a module whose projection_handler prefix overlaps one of these.
-KERNEL_PROJECTION_PREFIXES = {"sys.", "mp.", "shop.sync."}
+KERNEL_PROJECTION_PREFIXES = {"sys.", "tax_return.", "mp.", "shop.sync."}
 # How each table a module owns travels with a company backup.
 COMPANY_BACKUP_VALUES = {"include", "exclude"}
+# The table names company_backup may hold (celerp/modules/importer.py TABLE_NAME).
+TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 # The keys a nav slot entry may carry (ui/components/shell.py builds the sidebar).
 NAV_ITEM_KEYS = {
     "group", "key", "href", "label", "label_key", "order", "settings_href",
@@ -174,15 +180,18 @@ RESERVED_TABLES = frozenset({
     "accounts", "ai_batch_jobs", "ai_conversations", "ai_job_steps", "ai_messages",
     "ai_usage", "alembic_version", "bank_accounts", "bank_statement_lines", "companies",
     "company_peer_accounts", "company_peer_attention", "company_peer_deliveries",
-    "company_peer_grants", "company_peer_identities", "connector_configs",
-    "connector_sources", "doc_share_tokens", "import_batches", "instance_meta",
+    "company_peer_grants", "company_peer_identities", "compliance_credentials",
+    "compliance_records", "connector_configs", "connector_execution_heartbeats",
+    "connector_execution_leases", "connector_first_syncs", "connector_media_tokens",
+    "connector_sources", "doc_share_tokens",
+    "import_batches", "instance_meta",
     "label_templates", "ledger", "locations", "marketplace_configs",
     "migration_attachment_fetches", "migration_batch_files", "migration_cleanup_tasks",
     "migration_entity_maps", "migration_runs", "migration_templates",
     "notification_reads", "notifications", "outbound_queue", "password_reset_notices",
     "password_resets", "payment_closures", "payment_recoveries", "projections",
-    "reconciliation_rules", "reconciliation_sessions", "session_registry",
-    "supporter_badges", "sync_runs", "system_runtime_state", "unmatched_payments",
+    "receipt_allocations", "reconciliation_rules", "reconciliation_sessions", "session_registry",
+    "statutory_operations", "subscription_email_attempts", "supporter_badges", "sync_runs", "system_runtime_state", "unmatched_payments",
     "unmatched_refunds", "user_auth_state", "user_companies", "users", "work_centers",
 })
 # Celerp's permission registry (celerp/services/permissions.py). A slot entry's
@@ -198,7 +207,8 @@ PERMISSION_KEYS = {
     "set_sales_doc_prices", "use_ai_assistant", "view_contacts", "view_dashboards",
     "view_documents", "view_financial_reports", "view_inventory", "view_inventory_costs",
     "view_payments", "view_subscriptions", "view_fixed_assets", "manage_fixed_assets",
-    "check_fixed_assets",
+    "check_fixed_assets", "send_statements", "answer_bank_questions",
+    "reallocate_restricted_funds", "automate_billing", "automate_sending", "automate_collection",
 }
 # The rest mirror celerp/modules/loader.py in Celerp 2.5.4, name for name.
 PERMISSION_ENTRY_KEYS = ("permission", "write_permission")
@@ -216,18 +226,27 @@ CALLABLE_SLOTS = {
     "doc_detail_actions": ("render", False),
     "doc_detail_badges": ("render", False),
     "on_company_created": ("handler", True),
+    "on_company_restored": ("handler", True),
+    "on_company_module_enabled": ("handler", True),
     "on_modules_ready": ("handler", True),
+    "on_books_currency_set": ("handler", True),
     "doc_finalize_hook": ("handler", True),
+    "statutory_outcome": ("handler", True),
     "on_doc_payment": ("handler", True),
     "projection_handler": ("handler", False),
     "inventory_in_production": ("handler", True),
     "item_lineage_guard": ("handler", True),
+    "doc_status_guard": ("handler", True),
     "demo_records": ("handler", True),
     "background_loop": ("handler", True),
+    "periodic_operation": ("handler", True),
     "doc_asset_lines": ("handler", True),
+    "doc_posting_dependents": ("handler", True),
     "fixed_asset_rules": ("handler", False),
+    "tax_compliance": ("handler", False),
     "label_source": ("handler", True),
     "import_target": ("handler", True),
+    "record_names": ("handler", True),
     "turn_off_preflight": ("handler", True),
 }
 # Callable slots Celerp calls with keyword arguments only, and those arguments. The
@@ -236,11 +255,15 @@ CALLABLE_SLOTS = {
 HANDLER_KEYWORDS = {
     "inventory_in_production": ("session", "company_id"),
     "item_lineage_guard": ("session", "entry", "transition"),
+    "doc_status_guard": ("session", "entry", "transition"),
     "demo_records": ("session", "company_id", "user_id"),
     "background_loop": (),
+    "periodic_operation": ("session", "company_id", "today", "budget"),
     "doc_asset_lines": ("session", "company_id", "user_id", "doc_id", "doc", "change"),
+    "doc_posting_dependents": ("session", "company_id", "user_id", "doc_id", "relabel"),
     "label_source": ("session", "company_id", "ids"),
     "import_target": ("session", "company_id", "user_id", "rows", "as_at", "source", "body"),
+    "record_names": ("session", "company_id", "settings", "role", "ids"),
     "turn_off_preflight": ("session", "company_id"),
 }
 # Package names Celerp keeps for itself, and the prefix of its own modules' packages.
@@ -261,7 +284,8 @@ _LABEL_KEYS = {"label": (_TEXT, False), "label_key": (_TEXT, False)}
 # be empty). Callable keys, destinations and permissions have their own rules above.
 SLOT_ENTRY_KEYS = {
     "nav": {**_LABEL_KEYS, "key": (_TEXT, False), "group": ((str, type(None)), False),
-            "order": (_NUMBER, False)},
+            "order": (_NUMBER, False), "verticals": ((list,), False),
+            "help": (_TEXT, False), "settings_help": (_TEXT, False)},
     "bulk_action": {**_LABEL_KEYS, "action_type": (_TEXT, False)},
     "send_to_targets": {**_LABEL_KEYS, "doc_type": (_TEXT, True)},
     "catalog_channel": {**_LABEL_KEYS, "id": (_TEXT, True), "marker": (_TEXT, False),
@@ -269,23 +293,32 @@ SLOT_ENTRY_KEYS = {
     "item_action": _LABEL_KEYS,
     "pricing_action": _LABEL_KEYS,
     "category_schema": {"category": (_TEXT, True), "fields": ((list,), True)},
-    "projection_handler": {"prefix": (_TEXT, True)},
+    "projection_handler": {"prefix": (_TEXT, True), "permission": (_TEXT, False)},
     "search_provider": {"result_key": (_TEXT, True)},
     "doc_detail_actions": {},
     "doc_detail_badges": {},
     "on_company_created": {},
+    "on_company_restored": {},
+    "on_company_module_enabled": {},
     "on_modules_ready": {},
+    "on_books_currency_set": {},
     "doc_finalize_hook": {},
+    "statutory_outcome": {},
     "on_doc_payment": {},
     "inventory_in_production": {},
     "item_lineage_guard": {},
+    "doc_status_guard": {},
     "demo_records": {},
     "background_loop": {},
+    "periodic_operation": {"module": (_TEXT, True)},
     "doc_asset_lines": {},
+    "doc_posting_dependents": {},
     "fixed_asset_rules": {"kind": (_TEXT, True), "key": (_TEXT, True)},
+    "tax_compliance": {"kind": (_TEXT, True), "key": (_TEXT, True)},
     "label_source": {"entity_type": (_TEXT, True), "label_key": (_TEXT, True), "keys": ((list,), True),
                      "preset": ((dict,), True)},
     "import_target": {"kind": (_TEXT, True)},
+    "record_names": {},
     "turn_off_preflight": {},
 }
 ENTRY_TYPE_NAMES = {str: "text", int: "a number", float: "a number", bool: "true or false",
@@ -1146,19 +1179,25 @@ def _help_problems(manifest: dict, folder: Path) -> list[str]:
     return _help_page_problems(path, str(manifest.get("name") or folder.name))
 
 
-# Celerp's help page format (celerp/help/schema.py), name for name: one JSON file
-# per page in the help folder. Celerp skips a page that breaks it, with only a log
-# line, so here each one is a problem.
+# Celerp's help page format (celerp/help/schema.py, with the shared limits of
+# celerp/help/bundle.py), name for name: one JSON file per page in the help folder.
+# Celerp skips a page that breaks it, with only a log line, so here each one is a problem.
 HELP_PAGE_KEYS = frozenset({"id", "title", "summary", "keywords", "routes", "permission",
                             "order", "steps", "related"})
+# Optional page key: the content hash of the screens the page was last checked against.
+HELP_OPTIONAL_PAGE_KEYS = frozenset({"checked"})
 HELP_STEP_KEYS = frozenset({"text", "labels", "image", "capture"})
-HELP_CAPTURE_KEYS = frozenset({"route", "selector", "actions"})
-HELP_ACTION_VERBS = frozenset({"click", "fill", "press", "wait"})
+HELP_CAPTURE_KEYS = frozenset({"route", "selector", "actions", "evidence"})
+# One verb per action; "fill" also carries the text to type, "select" the option's value,
+# "upload" the text of the file.
+HELP_ACTION_VERBS = frozenset({"click", "fill", "select", "upload", "press", "wait"})
+HELP_VALUED_VERBS = frozenset({"fill", "select", "upload"})
 HELP_MAX_TITLE = 120
 HELP_MAX_STEP_TEXT = 500
 HELP_MAX_STEPS = 20
 HELP_MAX_FILE_BYTES = 64 * 1024
 _HELP_ID = re.compile(r"^[a-z0-9-]+\.[a-z0-9-]+$")
+_HELP_CHECKED = re.compile(r"^[0-9a-f]{64}$")
 _HELP_PLACEHOLDER = re.compile(r"\{([a-z0-9_]+)\}")
 _HELP_IMAGE = re.compile(r"^img/[A-Za-z0-9][A-Za-z0-9_-]*\.webp$")
 
@@ -1191,8 +1230,9 @@ def _help_file_errors(path: Path, prefix: str) -> tuple[str | None, list[str]]:
     return (None if errors else data["id"]), errors
 
 
-def _help_keys(where: str, data: dict, allowed: frozenset[str]) -> list[str]:
-    errors = [f"{where}unknown key {k!r}" for k in sorted(set(data) - allowed)]
+def _help_keys(where: str, data: dict, allowed: frozenset[str],
+               optional: frozenset[str] = frozenset()) -> list[str]:
+    errors = [f"{where}unknown key {k!r}" for k in sorted(set(data) - allowed - optional)]
     errors += [f"{where}missing key {k!r}" for k in sorted(allowed - set(data))]
     return errors
 
@@ -1201,7 +1241,33 @@ def _help_str_list(value) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
-def _help_capture_errors(where: str, capture) -> list[str]:
+def _help_filled(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _help_entry_errors(title, summary, texts) -> list[str]:
+    """The problems of a page's title, summary and step texts (bundle.entry_problems)."""
+    errors = []
+    if not _help_filled(title):
+        errors.append("title must be a non-empty string")
+    elif len(title) > HELP_MAX_TITLE:
+        errors.append(f"title is longer than {HELP_MAX_TITLE} characters")
+    if not _help_filled(summary):
+        errors.append("summary must be a non-empty string")
+    if not isinstance(texts, list) or not texts:
+        errors.append("steps must be a non-empty list")
+    elif len(texts) > HELP_MAX_STEPS:
+        errors.append(f"a page has at most {HELP_MAX_STEPS} steps")
+    else:
+        for n, text in enumerate(texts, 1):
+            if not _help_filled(text):
+                errors.append(f"step {n}: text must be a non-empty string")
+            elif len(text) > HELP_MAX_STEP_TEXT:
+                errors.append(f"step {n}: text is longer than {HELP_MAX_STEP_TEXT} characters")
+    return errors
+
+
+def _help_capture_errors(where: str, capture, labels) -> list[str]:
     if not isinstance(capture, dict):
         return [f"{where}capture must be an object"]
     errors = _help_keys(f"{where}capture ", capture, HELP_CAPTURE_KEYS)
@@ -1218,10 +1284,19 @@ def _help_capture_errors(where: str, capture) -> list[str]:
         verbs = set(action) & HELP_ACTION_VERBS if isinstance(action, dict) else set()
         extra = set(action) - HELP_ACTION_VERBS - {"value"} if isinstance(action, dict) else set()
         if (len(verbs) != 1 or extra or not all(isinstance(v, str) for v in action.values())
-                or ("value" in action) != ("fill" in action)):
+                or ("value" in action) != bool(verbs & HELP_VALUED_VERBS)):
             errors.append(f"{where}capture action {n} must be one of "
                           '{"click": selector}, {"fill": selector, "value": text}, '
+                          '{"select": selector, "value": option value}, '
+                          '{"upload": file input selector, "value": file text}, '
                           '{"press": key} or {"wait": selector}')
+    evidence = capture["evidence"]
+    if not (_help_str_list(evidence) and evidence and all(e.strip() for e in evidence)):
+        return [*errors, f"{where}capture evidence must be a non-empty list of selectors or {{label}} names"]
+    names = {m.group(1) for e in evidence for m in _HELP_PLACEHOLDER.finditer(e)}
+    if isinstance(labels, dict):
+        errors += [f"{where}capture evidence {{{k}}} is not one of the step's labels"
+                   for k in sorted(names - set(labels))]
     return errors
 
 
@@ -1233,10 +1308,6 @@ def _help_step_errors(n: int, step) -> list[str]:
     if errors:
         return errors
     text, labels, image = step["text"], step["labels"], step["image"]
-    if not isinstance(text, str) or not text.strip():
-        errors.append(f"{where}text must be a non-empty string")
-    elif len(text) > HELP_MAX_STEP_TEXT:
-        errors.append(f"{where}text is longer than {HELP_MAX_STEP_TEXT} characters")
     if not isinstance(labels, dict) or not all(
             isinstance(k, str) and isinstance(v, str) and v for k, v in labels.items()):
         errors.append(f"{where}labels must map each placeholder name to a catalog key")
@@ -1248,7 +1319,7 @@ def _help_step_errors(n: int, step) -> list[str]:
             errors.append(f"{where}text has a brace that is not a {{name}} placeholder")
     if image is not None and not (isinstance(image, str) and _HELP_IMAGE.match(image)):
         errors.append(f"{where}image must be null or img/<file>.webp inside the help folder")
-    return [*errors, *_help_capture_errors(where, step["capture"])]
+    return [*errors, *_help_capture_errors(where, step["capture"], labels)]
 
 
 def help_page_errors(data, prefix: str) -> list[str]:
@@ -1256,7 +1327,7 @@ def help_page_errors(data, prefix: str) -> list[str]:
     with `prefix` (schema.validate)."""
     if not isinstance(data, dict):
         return ["page must be a JSON object"]
-    errors = _help_keys("", data, HELP_PAGE_KEYS)
+    errors = _help_keys("", data, HELP_PAGE_KEYS, HELP_OPTIONAL_PAGE_KEYS)
     if errors:
         return errors
     page_id = data["id"]
@@ -1264,13 +1335,10 @@ def help_page_errors(data, prefix: str) -> list[str]:
         errors.append("id must look like <module>.<page>, lower case letters, digits and -")
     elif page_id.split(".", 1)[0] != prefix:
         errors.append(f"id must start with {prefix!r}, the module that ships the page")
-    title = data["title"]
-    if not isinstance(title, str) or not title.strip():
-        errors.append("title must be a non-empty string")
-    elif len(title) > HELP_MAX_TITLE:
-        errors.append(f"title is longer than {HELP_MAX_TITLE} characters")
-    if not isinstance(data["summary"], str) or not data["summary"].strip():
-        errors.append("summary must be a non-empty string")
+    steps = data["steps"]
+    texts = [s.get("text") if isinstance(s, dict) else None for s in steps] \
+        if isinstance(steps, list) else steps
+    errors += _help_entry_errors(data["title"], data["summary"], texts)
     for key in ("keywords", "related"):
         if not _help_str_list(data[key]):
             errors.append(f"{key} must be a list of strings")
@@ -1280,12 +1348,9 @@ def help_page_errors(data, prefix: str) -> list[str]:
         errors.append("permission must be a permission key or null")
     if not isinstance(data["order"], int) or isinstance(data["order"], bool):
         errors.append("order must be a whole number")
-    steps = data["steps"]
-    if not isinstance(steps, list) or not steps:
-        errors.append("steps must be a non-empty list")
-    elif len(steps) > HELP_MAX_STEPS:
-        errors.append(f"a page has at most {HELP_MAX_STEPS} steps")
-    else:
+    if "checked" in data and not (isinstance(data["checked"], str) and _HELP_CHECKED.match(data["checked"])):
+        errors.append("checked must be 64 lower case hex digits")
+    if isinstance(steps, list) and len(steps) <= HELP_MAX_STEPS:
         for n, step in enumerate(steps, 1):
             errors += _help_step_errors(n, step)
     return errors
@@ -1415,11 +1480,18 @@ def _company_backup_problems(manifest: dict, files: list[Path]) -> list[str]:
     declared = manifest.get("company_backup", {})
     prefix = manifest.get("table_prefix", "")
     problems = []
+    if (prefix or manifest.get("migrations")) and not declared:
+        problems.append("company_backup is missing - Celerp refuses to install a module that "
+                        "declares a table prefix or migrations until it says how each of its "
+                        "tables travels with a company backup")
     for table, how in sorted(declared.items(), key=lambda pair: repr(pair[0])):
         if not (isinstance(how, str) and how in COMPANY_BACKUP_VALUES):
             problems.append(f"company_backup says {how!r} for {table!r} - it must be \"include\" "
                             "(company data) or \"exclude\" (installation state such as credentials)")
-        if not (prefix and str(table).startswith(prefix)):
+        if not (isinstance(table, str) and TABLE_NAME.fullmatch(table)):
+            problems.append(f"company_backup names {table!r}, which is not a table name - "
+                            "lowercase letters, digits and '_', 63 characters at most")
+        elif not (prefix and table.startswith(prefix)):
             problems.append(f"company_backup names {table!r}, which is not one of this module's "
                             f"tables (they start with table_prefix {prefix!r})")
     for table in sorted(_owned_tables(files) - set(declared)):
@@ -1508,7 +1580,7 @@ def check(folder: Path) -> tuple[list[str], list[str]]:
                 and not (value is None and field in MANIFEST_KEYS - CHECKED_WHEN_NONE)}
 
     for field in REQUIRED_FIELDS:
-        if field not in wrong and not manifest.get(field):
+        if field not in wrong and not str(manifest.get(field) or "").strip():
             problems.append(f"manifest missing required field: {field!r}")
     name = manifest.get("name", "")
     if name and (len(name) > NAME_MAX or not name[0].isalnum()

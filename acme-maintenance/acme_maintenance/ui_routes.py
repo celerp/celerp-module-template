@@ -342,7 +342,7 @@ def _content(items: list[dict], params: dict, *, locations: list[str] | None,
     return Div(
         status_cards(cards, _url(params, status=None), params["status"] or None,
                      total_override=len(items)),
-        Div(date_range_filter(TABLE_ID, 3, "Last serviced"), cls="filter-bar"),
+        date_range_filter(TABLE_ID, 3, "Last serviced"),
         (bulk_toolbar(TABLE_ID, [
             {"value": "serviced", "label": "Mark serviced", "method": "post",
              "url": "/maintenance/mark-serviced", "target": f"#{CONTENT_ID}",

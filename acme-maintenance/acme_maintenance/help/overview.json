@@ -11,7 +11,7 @@
       "text": "Open Maintenance from the sidebar. Each row is one piece of equipment, with the date its next service is due.",
       "labels": {},
       "image": null,
-      "capture": {"route": "/maintenance", "selector": "main", "actions": []}
+      "capture": {"route": "/maintenance", "selector": "main", "actions": [], "evidence": ["main"]}
     }
   ],
   "related": []

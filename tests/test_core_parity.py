@@ -125,6 +125,7 @@ def _base(slot: str) -> dict:
         "catalog_channel": {"label": "L", "id": "shop"},
         "search_provider": {"result_key": "items", "permission": "view_inventory"},
         "fixed_asset_rules": {"kind": "tax_regime", "key": "acme_regime"},
+        "tax_compliance": {"kind": "id_validator", "key": "acme-id"},
         "label_source": {"entity_type": "acme_thing", "label_key": "acme.thing", "keys": ["name"],
                          "preset": {}, "permission": "view_fixed_assets"},
         "import_target": {"kind": "acme_register", "href": "/acme/import"},
@@ -199,7 +200,26 @@ class TestCoreParity(unittest.TestCase):
             self.addCleanup(lambda p=path: p.exists() and p.chmod(0o700))
         return folder, pkg
 
+    @staticmethod
+    def _install_refuses(folder: pathlib.Path) -> bool:
+        """The manifest checks an install runs before it lands the module
+        (importer._finish, then _land), read the way an install reads it."""
+        try:
+            manifest = importer._read_manifest((folder / "__init__.py").read_text(encoding="utf-8"))
+            name = str(manifest.get("name", ""))
+            importer._validate_name(name)
+            importer._check_min_version(manifest)
+            if importer.pack_refusal(manifest):
+                return True
+            importer._validate_table_prefix(name, manifest)
+            importer._validate_company_backup(name, manifest)
+        except importer.ModuleImportError:
+            return True
+        return False
+
     def _core_refuses(self, folder: pathlib.Path, pkg: str) -> bool:
+        if self._install_refuses(folder):
+            return True  # a module lint passes has to install, not only load
         path_before, modules_before = list(sys.path), set(sys.modules)
         try:
             with mock.patch.object(loader, "_first_party_lock", lambda: {}):
@@ -326,7 +346,8 @@ class TestCoreParity(unittest.TestCase):
         base = _base("projection_handler")
         prefix_sets = (("acme.",), ("acme.", "acme."), ("acme.", "acme.order."),
                        ("acme.order.", "acme."), ("acme.order.", "acme.item."), ("sys.",),
-                       ("s",), ("mp.order.",), ("shop.",), ("shop.syncs.",), ("acme.", "mp."))
+                       ("s",), ("mp.order.",), ("shop.",), ("shop.syncs.",), ("acme.", "mp."),
+                       ("tax_return.",), ("tax_return.acme.",), ("tax_",))
         self.assertParity(
             Case({"projection_handler": [{**base, "prefix": p} for p in prefixes]},
                  {"{pkg}/__init__.py": "", "{pkg}/hooks.py": HOOKS})
@@ -508,6 +529,25 @@ class TestCoreParity(unittest.TestCase):
             folder, _ = self._write(case, flat=False)
             self.assertTrue(any("unknown slot" in p for p in lint.check(folder)[0]))
 
+    def test_required_fields(self):
+        """name and version are required and must hold more than white space."""
+        cases = [Case({"nav": [_base("nav")]}, version=v) for v in ("0.1.0", "", " ", "\t")]
+        self.assertParity(cases)
+
+    def test_company_backup_at_install(self):
+        """A module that declares a table_prefix says how each of its tables travels
+        with a company backup, under a table name Celerp accepts."""
+        backups = (ABSENT, None, {}, {"{pkg}_items": "include"}, {"{pkg}_items": "exclude"},
+                   {"{pkg}_items": "yes"}, {"{pkg}_Items": "include"}, {"{pkg}_items-x": "include"},
+                   {"{pkg}_" + "x" * 60: "include"}, {"other_items": "include"})
+        cases = [Case(files=ROUTES, ui_routes="{pkg}.ui_routes")]
+        for backup in backups:
+            fields = {"ui_routes": "{pkg}.ui_routes", "table_prefix": "{pkg}_"}
+            if backup is not ABSENT:
+                fields["company_backup"] = backup
+            cases.append(Case(files=ROUTES, **fields))
+        self.assertParity(cases)
+
     def test_module_name(self):
         """The name Celerp admits a module under: its characters and its length."""
         names = ("acme-x", "acme_x", "Acme9", "9acme", "a" * 64, "a" * 65, "-acme", "_acme",
@@ -576,7 +616,9 @@ class TestCoreParity(unittest.TestCase):
         with _, stay inside the module."""
         migration = "def upgrade():\n    pass\n"
         files = {**ROUTES, "{pkg}/migrations/__init__.py": "", "{pkg}/migrations/m001.py": migration}
-        cases = [Case(files=files, ui_routes="{pkg}.ui_routes", table_prefix="acme_", migrations=m)
+        backup = {"acme_things": "include"}
+        cases = [Case(files=files, ui_routes="{pkg}.ui_routes", table_prefix="acme_",
+                      company_backup=backup, migrations=m)
                  for m in ("{pkg}.migrations", "{pkg}.absent", "../outside", "/tmp", "{pkg}/migrations",
                            "{pkg}..migrations", "{pkg}.migrations.", "1x.migrations", "{pkg}.mig-rations",
                            "{pkg}")]
@@ -584,7 +626,7 @@ class TestCoreParity(unittest.TestCase):
                               ("{pkg}.migrations", {"{pkg}/migrations/m002.py": migration}),
                               ("{pkg}.migrations", {"{pkg}/migrations/_helper.py": migration})):
             cases.append(Case(files=files, links=link, ui_routes="{pkg}.ui_routes",
-                              table_prefix="acme_", migrations=package))
+                              table_prefix="acme_", company_backup=backup, migrations=package))
         self.assertParity(cases)
 
     def test_manifest_declaration(self):
@@ -637,7 +679,7 @@ class TestCoreParity(unittest.TestCase):
             cases.append(Case(files={**ROUTES, "{pkg}/migrations/__init__.py": "",
                                      "{pkg}/migrations/m001.py": migration + extra},
                               ui_routes="{pkg}.ui_routes", table_prefix="acme_",
-                              migrations="{pkg}.migrations"))
+                              company_backup={"acme_things": "include"}, migrations="{pkg}.migrations"))
         cases += [Case({"nav": [_base("nav")]}, init="{manifest}" + extra)
                   for extra in ("vars()['x'] = 1\n", "x = 1\n")]
         self.assertParity(cases)
@@ -744,7 +786,7 @@ class TestCoreParity(unittest.TestCase):
             "", "_", "__", "a_", "ab", "abc", "acme", "acme-", "acme_ ", " acme",
             None, 1, 1.5, True, ["acme_"], {"acme_": 1}, ("acme_",),
             "label_", "marketplace_", "bank_", "alembic_", "instance_", "user_", "ai_", "sync_",
-            "labels_", "bank_x_", "accounts_",
+            "labels_", "bank_x_", "accounts_", "statutory_", "compliance_", "compliance_x_",
         )
         disagree, refused, total = [], 0, 0
         modules = pathlib.Path(self.tmp.name) / "modules"
@@ -756,15 +798,13 @@ class TestCoreParity(unittest.TestCase):
                 manifest["table_prefix"] = prefix
             if migrations is not ABSENT:
                 manifest["migrations"] = migrations
+            if isinstance(prefix, str):
+                manifest["company_backup"] = {f"{prefix}things": "include"}
             folder, _ = self._write(Case(files=ROUTES, ui_routes="{pkg}.ui_routes", **manifest),
                                     flat=False)
             lint_refuses = bool(lint.check(folder)[0])
             with mock.patch.dict(os.environ, {"MODULE_DIR": str(modules)}):
-                try:
-                    importer._validate_table_prefix(folder.name, manifest)
-                    core = False
-                except importer.ModuleImportError:
-                    core = True
+                core = self._install_refuses(folder)
             total += 1
             refused += core
             if lint_refuses != core:
@@ -887,6 +927,7 @@ class TestCoreParity(unittest.TestCase):
         self.assertEqual(lint.CALLABLE_SLOTS, loader._CALLABLE_SLOTS)
         self.assertEqual(lint.RESERVED_TABLES, importer.reserved_tables("acme-thing"))
         self.assertEqual(lint.MIN_TABLE_PREFIX_LEN, importer.MIN_TABLE_PREFIX_LEN)
+        self.assertEqual(lint.TABLE_NAME.pattern, importer.TABLE_NAME.pattern)
         self.assertEqual(lint.NAME_MAX, importer._NAME_MAX)
         self.assertEqual(lint.PRICING_ACTION_KEYS, set(loader._PRICING_ACTION_KEYS))
         self.assertEqual(lint.PRICING_ACTION_PLACEHOLDERS, set(loader._PRICING_ACTION_PLACEHOLDERS))
@@ -916,18 +957,20 @@ class TestCoreParity(unittest.TestCase):
 
 
 try:
-    from celerp.help import schema as help_schema
+    from celerp.help import bundle as help_bundle, schema as help_schema
 except ImportError:
-    help_schema = None
+    help_bundle = help_schema = None
 
 
 @unittest.skipUnless(help_schema, "needs a Celerp with module help (celerp.help.schema)")
 class TestHelpPageParity(unittest.TestCase):
     """lint.py's copy of the help page format against celerp/help/schema.py: the same
-    page gets the same reasons, word for word, and the limits match."""
+    page gets the same reasons, word for word, and the limits match (schema.py's own,
+    and the ones it shares with celerp/help/bundle.py)."""
 
     STEP = {"text": "Open {page}.", "labels": {"page": "thing.nav"}, "image": None,
-            "capture": {"route": "/thing", "selector": "main", "actions": []}}
+            "capture": {"route": "/thing", "selector": "main", "actions": [],
+                        "evidence": ["main h1"]}}
     PAGE = {"id": "acme-thing.start", "title": "Start", "summary": "Where to begin.",
             "keywords": [], "routes": ["/thing"], "permission": None, "order": 1,
             "steps": [STEP], "related": []}
@@ -940,12 +983,16 @@ class TestHelpPageParity(unittest.TestCase):
             for shape in SHAPES:
                 yield {**self.PAGE, key: shape}
         yield {**self.PAGE, "extra": 1}
+        for checked in ("0" * 64, "A" * 64, "0" * 63, 1, None):
+            yield {**self.PAGE, "checked": checked}
         for value in ("other.start", "acme-thing", "Acme-thing.start", "x" * 121,
                       ["thing"], ["/a", 1]):
             yield {**self.PAGE, "id": value}
             yield {**self.PAGE, "title": value}
             yield {**self.PAGE, "routes": value}
         yield {**self.PAGE, "steps": [self.STEP] * 21}
+        yield {**self.PAGE, "steps": []}
+        yield {**self.PAGE, "steps": ["x", self.STEP]}
         for step_key in self.STEP:
             yield {**self.PAGE, "steps": [{k: v for k, v in self.STEP.items() if k != step_key}]}
             for shape in SHAPES:
@@ -962,9 +1009,16 @@ class TestHelpPageParity(unittest.TestCase):
             for shape in SHAPES:
                 yield {**self.PAGE, "steps": [{**self.STEP, "capture": {**capture, key: shape}}]}
         for action in ({"click": "a"}, {"fill": "a", "value": "b"}, {"fill": "a"},
+                       {"select": "a", "value": "b"}, {"select": "a"},
+                       {"upload": "a", "value": "b"}, {"upload": "a"},
                        {"click": "a", "value": "b"}, {"click": "a", "press": "b"},
                        {"wait": 1}, {"tap": "a"}, {}, "click"):
             yield {**self.PAGE, "steps": [{**self.STEP, "capture": {**capture, "actions": [action]}}]}
+        for evidence, labels in ((["{page}"], {"page": "thing.nav"}), (["a:text-is('{page}')"], {"page": "thing.nav"}),
+                                 (["{other}"], {"page": "thing.nav"}), (["{page}"], "x"),
+                                 ([" "], {"page": "thing.nav"}), ([], {"page": "thing.nav"})):
+            yield {**self.PAGE, "steps": [{**self.STEP, "labels": labels,
+                                           "capture": {**capture, "evidence": evidence}}]}
 
     def test_the_same_reasons(self):
         for n, page in enumerate(self._pages()):
@@ -974,14 +1028,22 @@ class TestHelpPageParity(unittest.TestCase):
                 self.assertEqual(lint.help_page_errors(page, "acme-thing"), expected)
 
     def test_the_same_limits(self):
-        for name in ("PAGE_KEYS", "STEP_KEYS", "CAPTURE_KEYS", "ACTION_VERBS", "MAX_TITLE",
-                     "MAX_STEP_TEXT", "MAX_STEPS", "MAX_FILE_BYTES"):
+        for name, core in (("PAGE_KEYS", help_schema.PAGE_KEYS),
+                           ("OPTIONAL_PAGE_KEYS", help_schema.OPTIONAL_PAGE_KEYS),
+                           ("STEP_KEYS", help_schema.STEP_KEYS),
+                           ("CAPTURE_KEYS", help_schema.CAPTURE_KEYS),
+                           ("ACTION_VERBS", help_schema.ACTION_VERBS),
+                           ("VALUED_VERBS", help_schema._VALUED_VERBS),
+                           ("MAX_TITLE", help_bundle.MAX_TITLE),
+                           ("MAX_STEP_TEXT", help_bundle.MAX_STEP_TEXT),
+                           ("MAX_STEPS", help_bundle.MAX_STEPS),
+                           ("MAX_FILE_BYTES", help_schema.MAX_FILE_BYTES)):
             with self.subTest(name=name):
-                self.assertEqual(getattr(lint, f"HELP_{name}"), getattr(help_schema, name))
-        for name in ("ID", "PLACEHOLDER", "IMAGE"):
+                self.assertEqual(getattr(lint, f"HELP_{name}"), core)
+        for name, core in (("ID", help_bundle.TOPIC_ID), ("CHECKED", help_schema._CHECKED),
+                           ("PLACEHOLDER", help_schema.PLACEHOLDER), ("IMAGE", help_schema._IMAGE)):
             with self.subTest(name=name):
-                self.assertEqual(getattr(lint, f"_HELP_{name}").pattern,
-                                 getattr(help_schema, f"_{name}" if name != "PLACEHOLDER" else name).pattern)
+                self.assertEqual(getattr(lint, f"_HELP_{name}").pattern, core.pattern)
 
 
 if __name__ == "__main__":
